@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from lapctl.core.commands import build_default_registry, dispatch_command
 from lapctl.core.ratelimit import RateLimiter
-from lapctl.results import Text
+from lapctl.results import Buttons, Text
 
 
 def test_registry_commands_have_valid_risk_and_profile() -> None:
@@ -66,3 +66,17 @@ def test_rate_limiter_blocks_excess_requests(fake_driver) -> None:
     )
     limited = dispatch_command(reg, cfg, fake_driver, 1, "/ip", owner_id=1, rate_limiter=rl)
     assert isinstance(limited, Text) and "terlalu banyak" in limited.text.lower()
+
+
+def test_menu_uses_device_name_and_category_navigation(fake_driver) -> None:
+    reg = build_default_registry()
+    cfg = {"general": {"device_name": "Workstation", "profile": "standar"}}
+
+    main_menu = dispatch_command(reg, cfg, fake_driver, 1, "/menu", owner_id=1)
+    assert isinstance(main_menu, Buttons)
+    assert "Workstation" in main_menu.text
+    assert len(main_menu.rows) <= 5
+
+    sub = dispatch_command(reg, cfg, fake_driver, 1, "/menu sistem", owner_id=1)
+    assert isinstance(sub, Buttons)
+    assert any(btn.callback_data == "/menu" for row in sub.rows for btn in row)

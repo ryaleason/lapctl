@@ -13,7 +13,7 @@ import requests
 
 from lapctl.core.confirm import ConfirmationManager
 from lapctl.core.keyboards import (
-    get_menu_buttons,
+    get_menu_content,
     get_start_buttons,
     get_status_buttons,
 )
@@ -275,10 +275,12 @@ def _cmd_status(ctx: CommandContext) -> CommandOutput:
 
 
 def _cmd_menu(ctx: CommandContext) -> CommandOutput:
-    return Buttons(
-        text="🤖 *MY LAPTOP* (Menu Kontrol)",
-        rows=get_menu_buttons(registry=ctx.registry, config=ctx.config),
+    header, rows = get_menu_content(
+        registry=ctx.registry,
+        config=ctx.config,
+        section=ctx.args,
     )
+    return Buttons(text=header, rows=rows)
 
 
 def _cmd_none(ctx: CommandContext) -> CommandOutput:
