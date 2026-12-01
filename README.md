@@ -115,6 +115,10 @@ pip install .
 
 `/menu` menampilkan menu kategori ringkas dengan nama perangkat (`device_name`) dan otomatis menghapus pesan tombol sebelumnya saat berpindah kategori atau menekan tombol konfirmasi agar riwayat chat tetap bersih.
 
+<p align="center">
+  <img src="docs/menu-preview.jpg" alt="Tampilan Menu Lapctl di Telegram" width="480" />
+</p>
+
 | Kategori | Perintah | Risiko | Profil minimum |
 |---|---|---|---|
 | Navigasi | `/start`, `/help`, `/menu` | R | aman |
