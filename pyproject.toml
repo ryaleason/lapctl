@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.scripts]
-lapctl = "lapctl.main:main"
+lapctl = "lapctl.cli:main"
 
 [project.optional-dependencies]
 dev = [

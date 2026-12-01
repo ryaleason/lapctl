@@ -45,6 +45,47 @@ class TelegramClient:
             return None
         return data
 
+    @staticmethod
+    def _post_with_retry(
+        url: str,
+        *,
+        retries: int = 2,
+        **kwargs: Any,
+    ) -> requests.Response:
+        last_exc: Exception | None = None
+        for attempt in range(retries):
+            try:
+                return requests.post(url, **kwargs)
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+                last_exc = exc
+                if attempt + 1 < retries:
+                    time.sleep(0.5)
+        assert last_exc is not None
+        raise last_exc
+
+    def get_me(self) -> dict[str, Any] | None:
+        """Fetch bot profile metadata via getMe."""
+        try:
+            r = requests.get(f"{self.base_url}/getMe", timeout=10)
+            res = self._check_response(r, "getMe")
+            return res.get("result") if res else None
+        except Exception as e:
+            logger.warning("getMe error: %s", e)
+            return None
+
+    def delete_webhook(self, drop_pending_updates: bool = False) -> bool:
+        """Clear any configured webhook so long polling can run."""
+        try:
+            r = self._post_with_retry(
+                f"{self.base_url}/deleteWebhook",
+                json={"drop_pending_updates": drop_pending_updates},
+                timeout=10,
+            )
+            return self._check_response(r, "deleteWebhook") is not None
+        except Exception as e:
+            logger.warning("deleteWebhook error: %s", e)
+            return False
+
     def set_bot_status_online(self) -> bool:
         """Verify bot identity and update short description to online."""
         try:
@@ -56,7 +97,7 @@ class TelegramClient:
             bot_name = res["result"]["first_name"]
             if bot_name.startswith("🟢") or bot_name.startswith("🔴"):
                 clean_name = bot_name.lstrip("🟢 ").lstrip("🔴 ")
-                r_name = requests.post(
+                r_name = self._post_with_retry(
                     f"{self.base_url}/setMyName",
                     json={"name": clean_name},
                     timeout=10,
@@ -64,7 +105,7 @@ class TelegramClient:
                 self._check_response(r_name, "setMyName")
 
             short_desc = f"Bot Aktif (Online) 🟢\nTerakhir aktif: {time.strftime('%H:%M:%S')}"
-            r_desc = requests.post(
+            r_desc = self._post_with_retry(
                 f"{self.base_url}/setMyShortDescription",
                 json={"short_description": short_desc},
                 timeout=10,
@@ -104,7 +145,7 @@ class TelegramClient:
         if reply_markup:
             payload["reply_markup"] = reply_markup
         try:
-            r = requests.post(f"{self.base_url}/sendMessage", json=payload, timeout=10)
+            r = self._post_with_retry(f"{self.base_url}/sendMessage", json=payload, timeout=10)
             return self._check_response(r, "sendMessage")
         except Exception as e:
             logger.warning("sendMessage error: %s", e)
