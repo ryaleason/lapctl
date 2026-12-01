@@ -12,7 +12,7 @@ from lapctl.channels.telegram.api import TelegramClient
 from lapctl.channels.telegram.handlers import TelegramHandlers
 from lapctl.channels.telegram.poller import TelegramPoller
 from lapctl.channels.telegram.render import sync_bot_commands
-from lapctl.config import load_config
+from lapctl.config import get_bot_token, get_owner_id, load_config
 from lapctl.core.battery import BatteryEvent, BatteryMonitor
 from lapctl.core.commands import build_default_registry
 from lapctl.drivers.linux_hyprland import LinuxHyprlandDriver
@@ -37,14 +37,17 @@ def _notify_battery_event(
         )
 
 
-def main(config_path: str | Path | None = None) -> None:
+def main(
+    config_path: str | Path | None = None,
+    legacy_json_path: str | Path | None = None,
+) -> None:
     """Initialize driver, config, monitors, signal handlers, and polling."""
     driver = LinuxHyprlandDriver()
     driver.prepare_env()
 
-    config = load_config(config_path)
-    token = config.get("bot_token", "")
-    allowed_user_id = config.get("allowed_user_id", 0)
+    config = load_config(config_path=config_path, legacy_json_path=legacy_json_path)
+    token = get_bot_token(config)
+    allowed_user_id = get_owner_id(config)
     client = TelegramClient(token)
 
     def sigterm_handler(signum: int, frame: Any) -> None:
@@ -64,7 +67,7 @@ def main(config_path: str | Path | None = None) -> None:
         ).start()
 
     registry = build_default_registry()
-    sync_bot_commands(client, registry)
+    sync_bot_commands(client, registry, config=config)
 
     handlers = TelegramHandlers(client=client, config=config, driver=driver, registry=registry)
     poller = TelegramPoller(

@@ -10,7 +10,7 @@ if SRC_DIR not in sys.path:
 
 from lapctl.main import main  # noqa: E402
 
-CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+LEGACY_CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
 
 if __name__ == "__main__":
-    main(CONFIG_PATH)
+    main(legacy_json_path=LEGACY_CONFIG_PATH)

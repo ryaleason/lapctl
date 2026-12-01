@@ -1,0 +1,20 @@
+[telegram]
+bot_token = '<diisi oleh setup>'
+owner_id = 0                    # diisi oleh setup, 0 = agent menolak start
+
+[general]
+device_name = 'My Laptop'
+language = 'id'
+profile = 'standar'
+
+[files]
+allowed_roots = ['~/Downloads', '~/Documents', '~/Desktop', '~/Pictures']
+
+[battery]
+notify_low = 20
+notify_full = true
+
+[external]
+tts = false
+geoip = false
+ntfy_topic = ''

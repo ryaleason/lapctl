@@ -1,31 +1,32 @@
-"""Long-polling loop for Telegram Bot API updates."""
+"""Long-polling loop with fail-closed auth and non-blocking worker pool."""
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from lapctl.channels.telegram.api import TelegramClient
-from lapctl.channels.telegram.auth import (
-    is_authorized,
-    send_access_denied_callback,
-    send_access_denied_message,
-)
+from lapctl.channels.telegram.auth import is_authorized, log_ignored_update
+
+logger = logging.getLogger(__name__)
 
 
 class TelegramPoller:
-    """Runs Telegram long-polling and dispatches authorized updates."""
+    """Runs Telegram long-polling and dispatches authorized private updates."""
 
     def __init__(
         self,
         client: TelegramClient,
         allowed_user_id: int,
-        on_text: Callable[[int | str, str, int | None, str], None],
-        on_document: Callable[[int | str, str, str, str], None],
-        on_photo: Callable[[int | str, str, str, str], None],
-        on_callback: Callable[[int | str, str, str], None],
+        on_text: Callable[[int | str, str, int | None, str, int], None],
+        on_document: Callable[[int | str, str, str, str, int], None],
+        on_photo: Callable[[int | str, str, str, str, int], None],
+        on_callback: Callable[[int | str, str, str, int], None],
         on_before_update: Callable[[], None] | None = None,
+        max_workers: int = 4,
     ) -> None:
         self.client = client
         self.allowed_user_id = allowed_user_id
@@ -34,56 +35,98 @@ class TelegramPoller:
         self.on_photo = on_photo
         self.on_callback = on_callback
         self.on_before_update = on_before_update
+        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="lapctl-worker")
 
-    def _process_update(self, update: dict[str, Any]) -> None:
+    def process_update(self, update: dict[str, Any], async_dispatch: bool = True) -> None:
+        """Authorize and dispatch a single Telegram update."""
         if self.on_before_update is not None:
             self.on_before_update()
 
         message = update.get("message")
         if message:
-            sender_id = message["from"]["id"]
-            chat_id = message["chat"]["id"]
-            username = message["from"].get("username", "Unknown")
+            sender_id = message.get("from", {}).get("id", 0)
+            chat = message.get("chat", {})
+            chat_id = chat.get("id", 0)
+            chat_type = chat.get("type", "")
+            username = message.get("from", {}).get("username", "Unknown")
 
-            if is_authorized(sender_id, self.allowed_user_id):
-                if "text" in message:
-                    text = message["text"]
-                    print(f"[Pesan Masuk] Dari: {username} (ID: {sender_id}) | Isi: {text}")
-                    self.on_text(chat_id, text, message.get("message_id"), username)
-                elif "document" in message:
-                    doc = message["document"]
-                    file_id = doc["file_id"]
-                    file_name = doc.get("file_name", "upload")
-                    self.on_document(chat_id, file_id, file_name, username)
-                elif "photo" in message:
-                    photo_list = message["photo"]
-                    if photo_list:
-                        largest_photo = photo_list[-1]
-                        file_id = largest_photo["file_id"]
-                        caption = message.get("caption", "").strip().lower()
-                        self.on_photo(chat_id, file_id, caption, username)
-            else:
-                text = message.get("text", "(bukan teks)")
-                print(
-                    f"[Akses Ditolak] Percobaan dari ID tidak dikenal: {sender_id} | Isi: {text}"
+            if not is_authorized(sender_id, self.allowed_user_id, chat_type=chat_type):
+                log_ignored_update(sender_id, chat_type)
+                return
+
+            if "text" in message:
+                self._dispatch(
+                    async_dispatch,
+                    self.on_text,
+                    chat_id,
+                    message["text"],
+                    message.get("message_id"),
+                    username,
+                    sender_id,
                 )
-                send_access_denied_message(self.client, chat_id, sender_id)
+            elif "document" in message:
+                doc = message["document"]
+                self._dispatch(
+                    async_dispatch,
+                    self.on_document,
+                    chat_id,
+                    doc["file_id"],
+                    doc.get("file_name", "upload"),
+                    username,
+                    sender_id,
+                )
+            elif "photo" in message:
+                photo_list = message["photo"]
+                if photo_list:
+                    largest_photo = photo_list[-1]
+                    caption = message.get("caption", "").strip().lower()
+                    self._dispatch(
+                        async_dispatch,
+                        self.on_photo,
+                        chat_id,
+                        largest_photo["file_id"],
+                        caption,
+                        username,
+                        sender_id,
+                    )
             return
 
         cb = update.get("callback_query")
         if cb:
-            sender_id = cb["from"]["id"]
-            chat_id = cb["message"]["chat"]["id"]
+            sender_id = cb.get("from", {}).get("id", 0)
+            msg = cb.get("message") or {}
+            chat = msg.get("chat", {})
+            chat_id = chat.get("id", 0)
+            chat_type = chat.get("type", "")
             cb_data = cb.get("data", "")
-            self.client.answer_callback_query(cb["id"])
 
-            if is_authorized(sender_id, self.allowed_user_id):
-                username = cb["from"].get("username", "Unknown")
-                print(f"[Callback Query] Dari: {username} | Data: {cb_data}")
-                self.on_callback(chat_id, cb_data, username)
-            else:
-                print(f"[Callback Query Akses Ditolak] Dari: {sender_id}")
-                send_access_denied_callback(self.client, chat_id, sender_id)
+            if not is_authorized(sender_id, self.allowed_user_id, chat_type=chat_type):
+                log_ignored_update(sender_id, chat_type)
+                return
+
+            self.client.answer_callback_query(cb["id"])
+            username = cb.get("from", {}).get("username", "Unknown")
+            self._dispatch(
+                async_dispatch,
+                self.on_callback,
+                chat_id,
+                cb_data,
+                username,
+                sender_id,
+            )
+
+    def _dispatch(self, async_dispatch: bool, fn: Callable[..., None], *args: Any) -> None:
+        if async_dispatch:
+            self._executor.submit(self._safe_call, fn, *args)
+        else:
+            self._safe_call(fn, *args)
+
+    @staticmethod
+    def _safe_call(fn: Callable[..., None], *args: Any) -> None:
+        try:
+            fn(*args)
+        except Exception as e:
+            logger.exception("Unhandled error in worker: %s", e)
 
     def run(self) -> None:
         """Start the blocking long-polling loop."""
@@ -92,7 +135,7 @@ class TelegramPoller:
         offset: int | None = None
 
         print("=" * 40)
-        print("Telegram Remote Bot sedang berjalan...")
+        print("Lapctl agent sedang berjalan...")
         print("Tekan Ctrl+C untuk menghentikan.")
         print("=" * 40)
 
@@ -109,9 +152,10 @@ class TelegramPoller:
                         if "result" in data:
                             for update in data["result"]:
                                 offset = update["update_id"] + 1
-                                self._process_update(update)
+                                self.process_update(update, async_dispatch=True)
                 except Exception as e:
-                    print(f"Error polling: {e}")
+                    logger.warning("Polling error: %s", e)
                     time.sleep(5)
         finally:
+            self._executor.shutdown(wait=False)
             self.client.set_bot_status_offline()

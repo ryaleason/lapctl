@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from lapctl.core.confirm import ConfirmationManager
 from lapctl.drivers.base import BaseDriver
 from lapctl.results import CommandOutput
 
@@ -19,6 +20,19 @@ PROFILE_ORDER: dict[ProfileLevel, int] = {
 }
 
 
+def get_active_profile(config: dict[str, Any] | None) -> ProfileLevel:
+    """Extract the active permission profile from config (default: standar)."""
+    if not config:
+        return "standar"
+    general = config.get("general")
+    raw = general.get("profile") if isinstance(general, dict) else None
+    if raw is None:
+        raw = config.get("profile", "standar")
+    if raw in PROFILE_ORDER:
+        return raw  # type: ignore[return-value]
+    return "standar"
+
+
 @dataclass
 class CommandContext:
     """Structured context passed to a command handler."""
@@ -28,7 +42,9 @@ class CommandContext:
     args: str
     config: dict[str, Any]
     driver: BaseDriver
+    owner_id: int = 0
     registry: CommandRegistry | None = None
+    confirmations: ConfirmationManager | None = None
 
 
 CommandHandler = Callable[[CommandContext], CommandOutput]
@@ -70,11 +86,23 @@ class CommandRegistry:
         """Return all registered commands in registration order."""
         return list(self._commands)
 
-    def list_telegram_commands(self) -> list[dict[str, str]]:
-        """Return command entries formatted for Telegram setMyCommands."""
+    def is_allowed(self, command: Command, config: dict[str, Any] | None) -> bool:
+        """Return True if command is permitted under the active profile."""
+        active = get_active_profile(config)
+        if command.name == "/cmd" and active != "lengkap":
+            return False
+        return PROFILE_ORDER[active] >= PROFILE_ORDER[command.min_profile]
+
+    def list_telegram_commands(
+        self,
+        config: dict[str, Any] | None = None,
+    ) -> list[dict[str, str]]:
+        """Return command entries formatted for Telegram setMyCommands, filtered by profile."""
         items: list[dict[str, str]] = []
         for cmd in self._commands:
             if not cmd.show_in_commands or not cmd.name.startswith("/"):
+                continue
+            if config is not None and not self.is_allowed(cmd, config):
                 continue
             tg_name = cmd.name.lstrip("/")
             desc = cmd.description or tg_name

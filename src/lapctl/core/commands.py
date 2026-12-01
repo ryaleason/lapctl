@@ -1,20 +1,29 @@
-"""Core command handlers delegating OS operations to BaseDriver."""
+"""Core command handlers with security controls (Fase 4)."""
 
 from __future__ import annotations
 
 import os
 import socket
+import tempfile
 import time
 import urllib.parse
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 import requests
 
+from lapctl.core.confirm import ConfirmationManager
 from lapctl.core.keyboards import (
     get_menu_buttons,
     get_start_buttons,
     get_status_buttons,
 )
+from lapctl.core.paths import (
+    PathAccessError,
+    resolve_allowed_roots,
+    validate_path,
+)
+from lapctl.core.ratelimit import RateLimiter
 from lapctl.drivers.base import BaseDriver, NotSupported
 from lapctl.registry import Command, CommandContext, CommandRegistry
 from lapctl.results import (
@@ -22,15 +31,12 @@ from lapctl.results import (
     Button,
     Buttons,
     CommandOutput,
-    DeleteMessage,
     File,
     Image,
     Location,
     Text,
     Video,
 )
-
-USER_STATES: dict[int | str, dict[str, Any]] = {}
 
 TEXT_MAP: dict[str, str] = {
     "🤖 menu": "/menu",
@@ -40,7 +46,6 @@ TEXT_MAP: dict[str, str] = {
     "📹 video cam": "/vid",
     "🎙️ rekam 5s": "/record 5",
     "🔒 lock screen": "/lock",
-    "🔓 unlock screen": "/unlock",
     "🌐 info ip": "/ip",
     "📋 get clipboard": "/getclip",
     "❓ help": "/help",
@@ -52,39 +57,17 @@ TEXT_MAP: dict[str, str] = {
 }
 
 
-def handle_password_input(
-    driver: BaseDriver,
-    chat_id: int | str,
-    password: str,
-    password_msg_id: int | None,
-) -> CommandOutput:
-    """Handle password input for /unlock (legacy; removed in Fase 4)."""
-    results: list[Any] = []
-    if password_msg_id:
-        results.append(DeleteMessage(message_id=password_msg_id))
+def _make_temp_path(suffix: str) -> str:
+    fd, path = tempfile.mkstemp(prefix="lapctl_", suffix=suffix)
+    os.close(fd)
+    return path
 
-    state_data = USER_STATES.pop(chat_id, None)
-    if state_data and state_data.get("prompt_msg_id"):
-        results.append(DeleteMessage(message_id=state_data["prompt_msg_id"]))
 
-    if not password:
-        results.append(Text("❌ *Password kosong!* Gagal membuka kunci."))
-        return results
-
-    try:
-        ok, status = driver.unlock_with_password(password)
-        if not ok:
-            results.append(Text("❌ *Password salah!* Gagal membuka kunci laptop."))
-        elif status == "already_unlocked":
-            results.append(Text("🔓 *Laptop Anda sudah dalam keadaan tidak terkunci.*"))
-        else:
-            results.append(Text("🔓 *Laptop berhasil dibuka kunci!*"))
-    except NotSupported as exc:
-        results.append(Text(f"⚠️ {exc.reason}"))
-    except Exception as e:
-        results.append(Text(f"⚠️ *Terjadi kesalahan saat verifikasi password:* {e}"))
-
-    return results
+def _get_ntfy_topic(config: dict[str, Any]) -> str:
+    external = config.get("external")
+    if isinstance(external, dict) and external.get("ntfy_topic") is not None:
+        return str(external.get("ntfy_topic", "")).strip()
+    return str(config.get("ntfy_topic", "")).strip()
 
 
 def _cmd_start(ctx: CommandContext) -> CommandOutput:
@@ -111,7 +94,6 @@ def _cmd_help(ctx: CommandContext) -> CommandOutput:
         "📊 `/status` - Melihat status baterai, RAM, CPU, volume, kecerahan, & WiFi\n"
         "💡 `/brightness <0-100>` - Mengatur tingkat kecerahan layar\n"
         "🔒 `/lock` - Mengunci layar laptop (`hyprlock`)\n"
-        "🔓 `/unlock` - Membuka kunci layar laptop dengan password\n"
         "🔊 `/volume <0-100>` - Mengatur volume suara laptop\n"
         "🔇 `/mute` | `/unmute` - Mematikan/mengaktifkan suara laptop\n"
         "🎵 `/play` | `/pause` | `/next` | `/prev` - Kontrol musik/video\n"
@@ -121,12 +103,12 @@ def _cmd_help(ctx: CommandContext) -> CommandOutput:
         "🖼️ `/wallpaper <path>` - Mengubah wallpaper laptop\n"
         "🌐 `/ip` - Melihat IP lokal dan publik laptop\n"
         "📍 `/loc` atau `/location` - Mengirim koordinat peta lokasi laptop Anda\n"
-        "📂 `/ls <path>` - List file/folder (default: home)\n"
+        "📂 `/ls <path>` - List file/folder di folder yang diizinkan\n"
         "📄 `/download <path>` - Mengunduh file dari laptop ke Telegram\n"
         "📥 *Upload file/foto* langsung ke chat ini untuk disimpan ke laptop (`~/Downloads/TelegramBot/`)\n"
         "🖼️ *Upload foto dengan caption* `/wallpaper` untuk mengubah wallpaper\n"
-        "⚡ `/suspend` | `/reboot` | `/shutdown` - Kontrol daya laptop\n"
-        "🐚 `/cmd <perintah>` - Menjalankan perintah terminal (CLI)"
+        "⚡ `/suspend` | `/reboot` | `/shutdown` - Kontrol daya laptop (dengan konfirmasi)\n"
+        "🐚 `/cmd <perintah>` - Menjalankan perintah (khusus profil lengkap)"
     )
     return Buttons(text=help_text, rows=get_start_buttons())
 
@@ -146,7 +128,7 @@ def _cmd_youtube(ctx: CommandContext) -> CommandOutput:
 
 
 def _cmd_ss(ctx: CommandContext) -> CommandOutput:
-    photo_path = "/tmp/telegram_ss.png"
+    photo_path = _make_temp_path(".png")
     try:
         ctx.driver.screenshot(photo_path)
         return [
@@ -154,24 +136,34 @@ def _cmd_ss(ctx: CommandContext) -> CommandOutput:
             Image(path=photo_path, caption="Screenshot layar laptop saat ini", cleanup=True),
         ]
     except NotSupported:
+        if os.path.exists(photo_path):
+            os.remove(photo_path)
         raise
     except Exception as e:
+        if os.path.exists(photo_path):
+            os.remove(photo_path)
         return Text(f"Gagal mengambil screenshot (pastikan `grim` terinstal): {e}")
 
 
 def _cmd_cam(ctx: CommandContext) -> CommandOutput:
-    photo_path = "/tmp/telegram_cam.jpg"
+    photo_path = _make_temp_path(".jpg")
     try:
         ctx.driver.webcam_photo(photo_path)
-        if os.path.exists(photo_path):
+        if os.path.exists(photo_path) and os.path.getsize(photo_path) > 0:
             return [
                 Text("Mengambil foto webcam..."),
                 Image(path=photo_path, caption="Foto dari webcam laptop", cleanup=True),
             ]
+        if os.path.exists(photo_path):
+            os.remove(photo_path)
         return Text("Gagal mengambil foto (file output tidak ditemukan).")
     except NotSupported:
+        if os.path.exists(photo_path):
+            os.remove(photo_path)
         raise
     except Exception as e:
+        if os.path.exists(photo_path):
+            os.remove(photo_path)
         return Text(
             f"Gagal mengambil foto dari webcam (pastikan webcam terhubung dan ffmpeg terinstal): {e}"
         )
@@ -187,18 +179,24 @@ def _cmd_vid(ctx: CommandContext) -> CommandOutput:
         except Exception:
             pass
 
-    video_path = "/tmp/telegram_webcam.mp4"
+    video_path = _make_temp_path(".mp4")
     try:
         ctx.driver.webcam_video(video_path, duration)
-        if os.path.exists(video_path):
+        if os.path.exists(video_path) and os.path.getsize(video_path) > 0:
             return [
                 Text(f"📹 Merekam video webcam selama {duration} detik..."),
                 Video(path=video_path, caption=f"Video webcam ({duration} detik)", cleanup=True),
             ]
+        if os.path.exists(video_path):
+            os.remove(video_path)
         return Text("Gagal merekam video (file output tidak ditemukan).")
     except NotSupported:
+        if os.path.exists(video_path):
+            os.remove(video_path)
         raise
     except Exception as e:
+        if os.path.exists(video_path):
+            os.remove(video_path)
         return Text(f"Gagal merekam video: {e}")
 
 
@@ -212,18 +210,24 @@ def _cmd_record(ctx: CommandContext) -> CommandOutput:
         except Exception:
             pass
 
-    voice_path = "/tmp/telegram_record.ogg"
+    voice_path = _make_temp_path(".ogg")
     try:
         ctx.driver.record_audio(voice_path, duration)
-        if os.path.exists(voice_path):
+        if os.path.exists(voice_path) and os.path.getsize(voice_path) > 0:
             return [
                 Text(f"🎙️ Merekam suara selama {duration} detik..."),
                 Audio(path=voice_path, caption=f"Rekaman suara ({duration} detik)", cleanup=True),
             ]
+        if os.path.exists(voice_path):
+            os.remove(voice_path)
         return Text("Gagal merekam suara (file output tidak ditemukan).")
     except NotSupported:
+        if os.path.exists(voice_path):
+            os.remove(voice_path)
         raise
     except Exception as e:
+        if os.path.exists(voice_path):
+            os.remove(voice_path)
         return Text(f"Gagal merekam suara: {e}")
 
 
@@ -272,7 +276,10 @@ def _cmd_status(ctx: CommandContext) -> CommandOutput:
 
 
 def _cmd_menu(ctx: CommandContext) -> CommandOutput:
-    return Buttons(text="🤖 *MY LAPTOP* (Menu Kontrol)", rows=get_menu_buttons())
+    return Buttons(
+        text="🤖 *MY LAPTOP* (Menu Kontrol)",
+        rows=get_menu_buttons(registry=ctx.registry, config=ctx.config),
+    )
 
 
 def _cmd_none(ctx: CommandContext) -> CommandOutput:
@@ -383,8 +390,9 @@ def _cmd_keyboard(ctx: CommandContext) -> CommandOutput:
 def _cmd_find(ctx: CommandContext) -> CommandOutput:
     if not ctx.args:
         return Text("Gunakan format: `/find <nama_file>`")
+    roots = resolve_allowed_roots(ctx.config)
     try:
-        out = ctx.driver.find_files(ctx.args)
+        out = ctx.driver.find_files(ctx.args.strip(), roots)
         if out.strip():
             return Text(f"🔎 *Hasil pencarian:*\n```\n{out}\n```")
         return Text("❌ File tidak ditemukan.")
@@ -413,7 +421,7 @@ def _cmd_screenrecord(ctx: CommandContext) -> CommandOutput:
         except Exception:
             pass
 
-    video_path = "/tmp/telegram_screen.mp4"
+    video_path = _make_temp_path(".mp4")
     try:
         ctx.driver.screenrecord(video_path, duration)
         if os.path.exists(video_path) and os.path.getsize(video_path) > 0:
@@ -425,10 +433,16 @@ def _cmd_screenrecord(ctx: CommandContext) -> CommandOutput:
                     cleanup=True,
                 ),
             ]
+        if os.path.exists(video_path):
+            os.remove(video_path)
         return Text("❌ Gagal merekam layar (file output kosong atau tidak ditemukan).")
     except NotSupported as exc:
+        if os.path.exists(video_path):
+            os.remove(video_path)
         return Text(exc.reason)
     except Exception as e:
+        if os.path.exists(video_path):
+            os.remove(video_path)
         return Text(f"❌ Gagal merekam layar: {e}")
 
 
@@ -511,20 +525,6 @@ def _cmd_lock(ctx: CommandContext) -> CommandOutput:
         raise
     except Exception as e:
         return Text(f"Gagal mengunci layar: {e}")
-
-
-def _cmd_unlock(ctx: CommandContext) -> CommandOutput:
-    locked = ctx.driver.is_screen_locked()
-    msg = "🔑 *Silakan masukkan password laptop Anda untuk membuka kunci:*"
-    if not locked:
-        msg = "🔑 *Silakan masukkan password laptop Anda untuk membuka kunci (Catatan: Layar tidak terdeteksi terkunci secara normal, kemungkinan lockscreen crash/lockdead):*"
-
-    USER_STATES[ctx.chat_id] = {
-        "state": "WAITING_PASSWORD",
-        "time": time.time(),
-        "prompt_msg_id": None,
-    }
-    return Text(msg)
 
 
 def _cmd_volume(ctx: CommandContext) -> CommandOutput:
@@ -623,7 +623,7 @@ def _cmd_beep(ctx: CommandContext) -> CommandOutput:
 
 
 def _cmd_carihp(ctx: CommandContext) -> CommandOutput:
-    topic = str(ctx.config.get("ntfy_topic", "")).strip()
+    topic = _get_ntfy_topic(ctx.config)
     if not topic:
         return Text(
             "⚠️ Fitur `/carihp` belum dikonfigurasi. Tambahkan `ntfy_topic` di konfigurasi terlebih dahulu."
@@ -699,15 +699,17 @@ def _cmd_wallpaper(ctx: CommandContext) -> CommandOutput:
     if not ctx.args:
         return Text("Gunakan format: `/wallpaper <path_file_gambar>`")
 
-    path = ctx.args.strip()
-    if path.startswith("~"):
-        path = os.path.expanduser(path)
+    roots = resolve_allowed_roots(ctx.config)
+    try:
+        safe_path = validate_path(ctx.args, roots)
+    except PathAccessError as exc:
+        return Text(f"❌ {exc}")
 
-    if not os.path.exists(path):
+    if not safe_path.exists():
         return Text("❌ Gambar tidak ditemukan di path tersebut.")
 
     try:
-        ctx.driver.set_wallpaper(path)
+        ctx.driver.set_wallpaper(str(safe_path))
         return Text("✅ Wallpaper berhasil diubah!")
     except NotSupported:
         raise
@@ -769,26 +771,34 @@ def _cmd_loc(ctx: CommandContext) -> CommandOutput:
 
 
 def _cmd_ls(ctx: CommandContext) -> CommandOutput:
-    path = ctx.args.strip() if ctx.args else os.path.expanduser("~")
-    if path.startswith("~"):
-        path = os.path.expanduser(path)
+    roots = resolve_allowed_roots(ctx.config)
+    if not ctx.args:
+        lines = [f"📁 `{r}`" for r in roots if r.exists()]
+        if not lines:
+            return Text("❌ Tidak ada folder yang diizinkan yang tersedia.")
+        return Text("📂 *Folder yang diizinkan:*\n\n" + "\n".join(lines))
 
     try:
-        if not os.path.exists(path):
+        target = validate_path(ctx.args, roots)
+    except PathAccessError as exc:
+        return Text(f"❌ {exc}")
+
+    try:
+        if not target.exists():
             return Text("❌ Folder tidak ditemukan.")
-        if not os.path.isdir(path):
+        if not target.is_dir():
             return Text("❌ Path tersebut bukan sebuah direktori.")
 
-        items = os.listdir(path)
+        items = os.listdir(target)
         folders = []
         files = []
         for item in sorted(items):
-            full_path = os.path.join(path, item)
-            if os.path.isdir(full_path):
+            full_path = target / item
+            if full_path.is_dir():
                 folders.append(f"📁 {item}/")
             else:
                 try:
-                    size = os.path.getsize(full_path)
+                    size = full_path.stat().st_size
                     if size > 1024 * 1024:
                         size_str = f"{round(size / (1024 * 1024), 1)} MB"
                     else:
@@ -801,7 +811,7 @@ def _cmd_ls(ctx: CommandContext) -> CommandOutput:
         if not content:
             return Text("Folder kosong.")
 
-        out_text = f"📂 *Daftar file di:* `{path}`\n\n" + "\n".join(content[:50])
+        out_text = f"📂 *Daftar file di:* `{target}`\n\n" + "\n".join(content[:50])
         if len(content) > 50:
             out_text += f"\n... dan {len(content) - 50} item lainnya."
         return Text(out_text)
@@ -813,60 +823,80 @@ def _cmd_download(ctx: CommandContext) -> CommandOutput:
     if not ctx.args:
         return Text("Gunakan format: `/download <path_file>`")
 
-    path = ctx.args.strip()
-    if path.startswith("~"):
-        path = os.path.expanduser(path)
+    roots = resolve_allowed_roots(ctx.config)
+    try:
+        target = validate_path(ctx.args, roots)
+    except PathAccessError as exc:
+        return Text(f"❌ {exc}")
 
-    if not os.path.exists(path):
+    if not target.exists():
         return Text("❌ File tidak ditemukan.")
-    if os.path.isdir(path):
+    if target.is_dir():
         return Text("❌ Path tersebut adalah direktori, bukan file.")
 
     return [
-        Text(f"Mengirim file: `{os.path.basename(path)}`..."),
-        File(path=path),
+        Text(f"Mengirim file: `{target.name}`..."),
+        File(path=str(target)),
     ]
 
 
-def _cmd_suspend(ctx: CommandContext) -> CommandOutput:
+def _make_power_prompt_handler(action: Literal["suspend", "reboot", "shutdown"], label: str):
+    def _handler(ctx: CommandContext) -> CommandOutput:
+        if ctx.confirmations is None:
+            return Text("⚠️ Sistem konfirmasi belum tersedia.")
+        token = ctx.confirmations.create(ctx.owner_id, action)
+        return Buttons(
+            text=f"⚠️ *Konfirmasi {label}*\n\nYakin ingin menjalankan `{action}`? (berlaku 30 detik)",
+            rows=[
+                [
+                    Button(text=f"✅ Ya, {label}", callback_data=f"/confirm {action} {token}"),
+                    Button(text="❌ Batal", callback_data=f"/cancel {token}"),
+                ]
+            ],
+        )
+
+    return _handler
+
+
+def _cmd_confirm(ctx: CommandContext) -> CommandOutput:
+    if ctx.confirmations is None:
+        return Text("⚠️ Sistem konfirmasi belum tersedia.")
+    parts = ctx.args.split()
+    if len(parts) != 2:
+        return Text("❌ Format konfirmasi tidak valid.")
+    action, token = parts[0].lower(), parts[1]
+    if action not in {"suspend", "reboot", "shutdown"}:
+        return Text("❌ Aksi power tidak valid.")
+
+    ok, reason = ctx.confirmations.consume(token, ctx.owner_id, action)
+    if not ok:
+        if reason == "expired":
+            return Text("⌛ Token konfirmasi sudah kedaluwarsa. Silakan ulangi perintah.")
+        return Text("❌ Token konfirmasi tidak valid atau sudah digunakan.")
+
     time.sleep(1)
     try:
-        ctx.driver.power_action("suspend")
-        return Text("💤 Laptop akan ditidurkan (suspend)...")
+        ctx.driver.power_action(action)  # type: ignore[arg-type]
+        return Text(f"✅ Menjalankan *{action}*...")
     except NotSupported:
         raise
     except Exception as e:
-        return Text(f"Gagal suspend: {e}")
+        return Text(f"Gagal menjalankan {action}: {e}")
 
 
-def _cmd_reboot(ctx: CommandContext) -> CommandOutput:
-    time.sleep(1)
-    try:
-        ctx.driver.power_action("reboot")
-        return Text("🔄 Laptop akan di-reboot...")
-    except NotSupported:
-        raise
-    except Exception as e:
-        return Text(f"Gagal reboot: {e}")
-
-
-def _cmd_shutdown(ctx: CommandContext) -> CommandOutput:
-    time.sleep(1)
-    try:
-        ctx.driver.power_action("shutdown")
-        return Text("🔌 Laptop akan dimatikan (shutdown)...")
-    except NotSupported:
-        raise
-    except Exception as e:
-        return Text(f"Gagal mematikan laptop: {e}")
+def _cmd_cancel(ctx: CommandContext) -> CommandOutput:
+    if ctx.confirmations is None or not ctx.args.strip():
+        return Text("❌ Dibatalkan.")
+    ctx.confirmations.cancel(ctx.args.strip(), ctx.owner_id)
+    return Text("❌ Perintah power dibatalkan.")
 
 
 def _cmd_cmd(ctx: CommandContext) -> CommandOutput:
     if not ctx.args:
-        return Text("Gunakan format: `/cmd <perintah terminal>`")
+        return Text("Gunakan format: `/cmd <perintah>`")
 
     try:
-        out = ctx.driver.run_shell(ctx.args, timeout=15)
+        out = ctx.driver.run_command(ctx.args, timeout=15)
         if not out.strip():
             out = "(Perintah selesai dijalankan, tidak ada output)"
         if len(out) > 4000:
@@ -874,6 +904,8 @@ def _cmd_cmd(ctx: CommandContext) -> CommandOutput:
         return Text(f"Output:\n```\n{out}\n```")
     except TimeoutError:
         return Text("⚠️ Perintah melampaui batas waktu 15 detik.")
+    except ValueError as e:
+        return Text(f"⚠️ Format perintah tidak valid: {e}")
     except NotSupported:
         raise
     except Exception as e:
@@ -897,10 +929,11 @@ def build_default_registry() -> CommandRegistry:
     reg.register(Command("/ip", _cmd_ip, "R", "aman", ("network_ip",), description="IP lokal dan publik"))
 
     reg.register(Command("/lock", _cmd_lock, "C", "aman", ("lock",), description="Kunci layar"))
-    reg.register(Command("/unlock", _cmd_unlock, "X", "lengkap", ("unlock",), description="Buka kunci layar"))
-    reg.register(Command("/suspend", _cmd_suspend, "P", "aman", ("power",), description="Tidurkan laptop"))
-    reg.register(Command("/reboot", _cmd_reboot, "P", "aman", ("power",), description="Restart laptop"))
-    reg.register(Command("/shutdown", _cmd_shutdown, "P", "aman", ("power",), description="Matikan laptop"))
+    reg.register(Command("/suspend", _make_power_prompt_handler("suspend", "Suspend"), "P", "aman", ("power",), description="Tidurkan laptop"))
+    reg.register(Command("/reboot", _make_power_prompt_handler("reboot", "Reboot"), "P", "aman", ("power",), description="Restart laptop"))
+    reg.register(Command("/shutdown", _make_power_prompt_handler("shutdown", "Shutdown"), "P", "aman", ("power",), description="Matikan laptop"))
+    reg.register(Command("/confirm", _cmd_confirm, "P", "aman", ("power",), show_in_commands=False))
+    reg.register(Command("/cancel", _cmd_cancel, "P", "aman", show_in_commands=False))
 
     reg.register(Command("/volume", _cmd_volume, "C", "aman", ("audio_volume",), description="Atur volume"))
     reg.register(Command("/mute", _cmd_mute, "C", "aman", ("audio_mute",), description="Bisukan suara"))
@@ -939,7 +972,7 @@ def build_default_registry() -> CommandRegistry:
 
     reg.register(Command("/mouse", _cmd_mouse, "X", "lengkap", ("mouse",), description="Kontrol mouse"))
     reg.register(Command("/keyboard", _cmd_keyboard, "X", "lengkap", ("keyboard",), aliases=("/type",), description="Kontrol keyboard"))
-    reg.register(Command("/cmd", _cmd_cmd, "X", "lengkap", ("shell",), description="Jalankan perintah shell"))
+    reg.register(Command("/cmd", _cmd_cmd, "X", "lengkap", ("shell",), description="Jalankan perintah") )
 
     return reg
 
@@ -950,8 +983,14 @@ def dispatch_command(
     driver: BaseDriver,
     chat_id: int | str,
     text: str,
+    owner_id: int = 0,
+    confirmations: ConfirmationManager | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> CommandOutput:
-    """Resolve text/alias to a registered Command and return its Result."""
+    """Resolve text/alias, enforce rate limit & profile, and run handler."""
+    if rate_limiter is not None and not rate_limiter.allow(owner_id):
+        return Text("⏳ Terlalu banyak perintah dalam waktu singkat. Coba lagi sebentar.")
+
     clean_text = text.strip()
     mapped_text = TEXT_MAP.get(clean_text.lower(), clean_text)
 
@@ -966,13 +1005,18 @@ def dispatch_command(
     if command is None:
         return Text("❓ Perintah tidak dikenal. Ketik `/help` untuk bantuan.")
 
+    if not registry.is_allowed(command, config):
+        return Text("🔒 Perintah ini tidak aktif pada profil izin saat ini.")
+
     ctx = CommandContext(
         chat_id=chat_id,
         command=cmd_name,
         args=args,
         config=config,
         driver=driver,
+        owner_id=owner_id,
         registry=registry,
+        confirmations=confirmations,
     )
     try:
         return command.handler(ctx)

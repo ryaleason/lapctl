@@ -5,10 +5,12 @@ from __future__ import annotations
 import glob
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 from typing import Literal
 
 from lapctl.drivers.base import BaseDriver, NotSupported
@@ -105,7 +107,6 @@ class LinuxHyprlandDriver(BaseDriver):
             "network",
             "network_ip",
             "lock",
-            "unlock",
             "power",
             "audio_volume",
             "audio_mute",
@@ -296,16 +297,25 @@ class LinuxHyprlandDriver(BaseDriver):
         return uptime_str, temp, disk_used_pct, disk_free_gb, disk_total_gb
 
     def list_processes(self) -> str:
-        return subprocess.check_output(
-            "ps -eo pid,%cpu,%mem,comm --sort=-%cpu | head -n 11", shell=True, text=True
+        res = subprocess.run(
+            ["ps", "-eo", "pid,%cpu,%mem,comm", "--sort=-%cpu"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
         )
+        lines = res.stdout.splitlines()[:11]
+        return "\n".join(lines) + ("\n" if lines else "")
 
     def get_logs(self) -> str:
-        return subprocess.check_output(
-            "journalctl --user -u telegram-remote-bot.service -n 20 --no-pager",
-            shell=True,
+        res = subprocess.run(
+            ["journalctl", "--user", "-u", "telegram-remote-bot.service", "-n", "20", "--no-pager"],
+            capture_output=True,
             text=True,
+            timeout=10,
+            check=True,
         )
+        return res.stdout
 
     def get_network_info(self) -> tuple[str, str]:
         ping_out = "N/A"
@@ -429,73 +439,13 @@ class LinuxHyprlandDriver(BaseDriver):
     def lock_screen(self) -> None:
         subprocess.Popen(["hyprlock"])
 
-    def is_screen_locked(self) -> bool:
-        try:
-            res_locked = subprocess.run(["hyprctl", "locked"], capture_output=True, text=True)
-            if res_locked.returncode == 0 and "true" in res_locked.stdout.lower():
-                return True
-        except Exception:
-            pass
-        try:
-            res_pgrep = subprocess.run(["pgrep", "hyprlock"], capture_output=True)
-            if res_pgrep.returncode == 0:
-                return True
-        except Exception:
-            pass
-        return False
-
-    def unlock_with_password(self, password: str) -> tuple[bool, str]:
-        proc = subprocess.run(
-            ["sudo", "-S", "-k", "true"],
-            input=password + "\n",
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if proc.returncode != 0:
-            return False, "wrong_password"
-
-        is_locked = False
-        try:
-            res_locked = subprocess.run(["hyprctl", "locked"], capture_output=True, text=True)
-            if res_locked.returncode == 0 and "true" in res_locked.stdout.lower():
-                is_locked = True
-        except Exception:
-            pass
-
-        hyprlock_running = False
-        try:
-            res_pgrep = subprocess.run(["pgrep", "hyprlock"], capture_output=True)
-            if res_pgrep.returncode == 0:
-                hyprlock_running = True
-        except Exception:
-            pass
-
-        if not is_locked and not hyprlock_running:
-            return True, "already_unlocked"
-
-        if hyprlock_running:
-            subprocess.run(["pkill", "-9", "hyprlock"])
-        else:
-            subprocess.run(["pkill", "-9", "hyprlock"])
-            subprocess.run(["hyprctl", "keyword", "misc:allow_session_lock_restore", "1"])
-            subprocess.run(
-                ["hyprctl", "--instance", "0", "keyword", "misc:allow_session_lock_restore", "1"]
-            )
-            subprocess.run(["hyprctl", "dispatch", "exec", "hyprlock"])
-            subprocess.run(["hyprctl", "--instance", "0", "dispatch", "exec", "hyprlock"])
-            time.sleep(0.8)
-            subprocess.run(["pkill", "-9", "hyprlock"])
-
-        return True, "unlocked"
-
     def power_action(self, action: Literal["suspend", "reboot", "shutdown"]) -> None:
         unit_map = {
             "suspend": "suspend",
             "reboot": "reboot",
             "shutdown": "poweroff",
         }
-        subprocess.run(["systemctl", unit_map[action]])
+        subprocess.run(["systemctl", unit_map[action]], timeout=10)
 
     def set_volume(self, level: int) -> None:
         vol_scale = level / 100.0
@@ -561,14 +511,64 @@ class LinuxHyprlandDriver(BaseDriver):
     def keyboard_key(self, key: str) -> None:
         subprocess.run(["xdotool", "key", key], check=True)
 
-    def find_files(self, query: str) -> str:
-        cmd_find = f"find ~ -iname '*{query}*' 2>/dev/null | head -n 15"
-        return subprocess.check_output(cmd_find, shell=True, text=True)
+    def find_files(self, query: str, roots: list[Path]) -> str:
+        existing_roots = [str(r) for r in roots if r.exists()]
+        if not existing_roots:
+            return ""
+        res = subprocess.run(
+            ["find", *existing_roots, "-iname", f"*{query}*"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        lines = [line for line in res.stdout.splitlines() if line.strip()][:15]
+        return "\n".join(lines) + ("\n" if lines else "")
 
-    def run_shell(self, command: str, timeout: int = 15) -> str:
+    def run_command(self, command: str, timeout: int = 15) -> str:
+        argv = shlex.split(command)
+        if not argv:
+            return ""
         try:
-            return subprocess.check_output(
-                command, shell=True, text=True, stderr=subprocess.STDOUT, timeout=timeout
+            res = subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
             )
+            output = (res.stdout or "") + (res.stderr or "")
+            if res.returncode != 0 and not output.strip():
+                return f"(exit code {res.returncode})"
+            return output
         except subprocess.TimeoutExpired as exc:
             raise TimeoutError(f"Command timed out after {timeout}s") from exc
+
+    def compress_video(self, input_path: str, output_path: str, target_mb: int = 45) -> bool:
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg",
+                    "-i",
+                    input_path,
+                    "-vcodec",
+                    "libx264",
+                    "-crf",
+                    "28",
+                    "-preset",
+                    "veryfast",
+                    "-acodec",
+                    "aac",
+                    "-b:a",
+                    "96k",
+                    "-fs",
+                    str(target_mb * 1024 * 1024),
+                    output_path,
+                    "-y",
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+            )
+            return os.path.exists(output_path) and os.path.getsize(output_path) > 0
+        except Exception:
+            return False

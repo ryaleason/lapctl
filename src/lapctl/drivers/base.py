@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from pathlib import Path
 from typing import Literal
 
 
@@ -86,14 +87,6 @@ class BaseDriver(ABC):
         """Lock the desktop session."""
 
     @abstractmethod
-    def is_screen_locked(self) -> bool:
-        """Return True if the session appears locked (legacy /unlock)."""
-
-    @abstractmethod
-    def unlock_with_password(self, password: str) -> tuple[bool, str]:
-        """Verify password and unlock session (legacy /unlock)."""
-
-    @abstractmethod
     def power_action(self, action: Literal["suspend", "reboot", "shutdown"]) -> None:
         """Execute a system power action."""
 
@@ -158,9 +151,13 @@ class BaseDriver(ABC):
         """Press a single key via virtual keyboard."""
 
     @abstractmethod
-    def find_files(self, query: str) -> str:
-        """Search files matching query."""
+    def find_files(self, query: str, roots: list[Path]) -> str:
+        """Search files matching query within allowed roots."""
 
     @abstractmethod
-    def run_shell(self, command: str, timeout: int = 15) -> str:
-        """Execute a shell command and return combined output."""
+    def run_command(self, command: str, timeout: int = 15) -> str:
+        """Execute a command (without shell=True) and return combined output."""
+
+    def compress_video(self, input_path: str, output_path: str, target_mb: int = 45) -> bool:
+        """Compress a video file to fit under target_mb. Return True on success."""
+        return False
