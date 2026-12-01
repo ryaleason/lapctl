@@ -15,7 +15,7 @@ from lapctl.channels.telegram.render import sync_bot_commands
 from lapctl.config import load_config
 from lapctl.core.battery import BatteryEvent, BatteryMonitor
 from lapctl.core.commands import build_default_registry
-from lapctl.drivers.linux_hyprland import auto_detect_gui_env
+from lapctl.drivers.linux_hyprland import LinuxHyprlandDriver
 
 
 def _notify_battery_event(
@@ -38,8 +38,9 @@ def _notify_battery_event(
 
 
 def main(config_path: str | Path | None = None) -> None:
-    """Initialize environment, config, monitors, signal handlers, and polling."""
-    auto_detect_gui_env()
+    """Initialize driver, config, monitors, signal handlers, and polling."""
+    driver = LinuxHyprlandDriver()
+    driver.prepare_env()
 
     config = load_config(config_path)
     token = config.get("bot_token", "")
@@ -54,7 +55,7 @@ def main(config_path: str | Path | None = None) -> None:
     signal.signal(signal.SIGTERM, sigterm_handler)
     signal.signal(signal.SIGINT, sigterm_handler)
 
-    monitor = BatteryMonitor()
+    monitor = BatteryMonitor(driver=driver)
     if allowed_user_id and allowed_user_id != 0:
         threading.Thread(
             target=monitor.run,
@@ -65,7 +66,7 @@ def main(config_path: str | Path | None = None) -> None:
     registry = build_default_registry()
     sync_bot_commands(client, registry)
 
-    handlers = TelegramHandlers(client=client, config=config, registry=registry)
+    handlers = TelegramHandlers(client=client, config=config, driver=driver, registry=registry)
     poller = TelegramPoller(
         client=client,
         allowed_user_id=allowed_user_id,
@@ -73,7 +74,7 @@ def main(config_path: str | Path | None = None) -> None:
         on_document=handlers.on_document,
         on_photo=handlers.on_photo,
         on_callback=handlers.on_callback,
-        on_before_update=auto_detect_gui_env,
+        on_before_update=driver.prepare_env,
     )
     poller.run()
 

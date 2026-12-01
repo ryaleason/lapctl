@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
+
+from lapctl.drivers.base import BaseDriver
 
 
 @dataclass(frozen=True)
@@ -18,60 +19,21 @@ class BatteryEvent:
 
 
 class BatteryMonitor:
-    """Polls sysfs battery metrics and emits threshold transition events."""
+    """Polls driver battery metrics and emits threshold transition events."""
 
-    def __init__(self, low_threshold: int = 79) -> None:
+    def __init__(self, driver: BaseDriver, low_threshold: int = 79) -> None:
+        self.driver = driver
         self.low_threshold = low_threshold
         self.low_battery_notified = False
         self.full_battery_notified = False
 
     def check_once(self) -> BatteryEvent | None:
-        """Read current battery state and return an event if a threshold crossed."""
-        total_energy_now = 0
-        total_energy_full = 0
-        for b in ["BAT0", "BAT1"]:
-            en_path = f"/sys/class/power_supply/{b}/energy_now"
-            ef_path = f"/sys/class/power_supply/{b}/energy_full"
-            if os.path.exists(en_path) and os.path.exists(ef_path):
-                try:
-                    with open(en_path, "r") as f:
-                        total_energy_now += int(f.read().strip())
-                    with open(ef_path, "r") as f:
-                        total_energy_full += int(f.read().strip())
-                except Exception:
-                    pass
-
-        cap: int | None = None
-        if total_energy_full > 0:
-            cap = int(round((total_energy_now / total_energy_full) * 100))
-        else:
-            for b in ["BAT0", "BAT1"]:
-                cap_path = f"/sys/class/power_supply/{b}/capacity"
-                if os.path.exists(cap_path):
-                    try:
-                        with open(cap_path, "r") as f:
-                            cap = int(f.read().strip())
-                            break
-                    except Exception:
-                        pass
-
-        if cap is None:
+        """Read current battery state via driver and return an event if crossed."""
+        state = self.driver.get_battery_state()
+        if state is None:
             return None
 
-        is_discharging = False
-        is_charging_or_full = False
-        for b in ["BAT0", "BAT1"]:
-            status_path = f"/sys/class/power_supply/{b}/status"
-            if os.path.exists(status_path):
-                try:
-                    with open(status_path, "r") as f:
-                        state = f.read().strip().lower()
-                    if "discharging" in state:
-                        is_discharging = True
-                    if "charging" in state or "full" in state:
-                        is_charging_or_full = True
-                except Exception:
-                    pass
+        cap, is_discharging, is_charging_or_full = state
 
         if cap <= self.low_threshold and is_discharging:
             if not self.low_battery_notified:

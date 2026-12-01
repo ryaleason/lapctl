@@ -1,9 +1,8 @@
-"""Telegram update handlers bridging TelegramPoller, Registry, Core, and Render."""
+"""Telegram update handlers bridging TelegramPoller, Registry, Core, Driver, and Render."""
 
 from __future__ import annotations
 
 import os
-import subprocess
 import time
 from typing import Any
 
@@ -15,6 +14,7 @@ from lapctl.core.commands import (
     dispatch_command,
     handle_password_input,
 )
+from lapctl.drivers.base import BaseDriver, NotSupported
 from lapctl.registry import CommandRegistry
 
 
@@ -25,14 +25,16 @@ class TelegramHandlers:
         self,
         client: TelegramClient,
         config: dict[str, Any],
+        driver: BaseDriver,
         registry: CommandRegistry | None = None,
     ) -> None:
         self.client = client
         self.config = config
+        self.driver = driver
         self.registry = registry or build_default_registry()
 
     def _run_and_render(self, chat_id: int | str, text: str) -> None:
-        output = dispatch_command(self.registry, self.config, chat_id, text)
+        output = dispatch_command(self.registry, self.config, self.driver, chat_id, text)
         resp = render_output(self.client, chat_id, output)
         state = USER_STATES.get(chat_id)
         if (
@@ -53,7 +55,7 @@ class TelegramHandlers:
     ) -> None:
         """Dispatch incoming text command or pending password state."""
         if chat_id in USER_STATES and USER_STATES[chat_id].get("state") == "WAITING_PASSWORD":
-            output = handle_password_input(chat_id, text, message_id)
+            output = handle_password_input(self.driver, chat_id, text, message_id)
             render_output(self.client, chat_id, output)
         else:
             self._run_and_render(chat_id, text)
@@ -91,11 +93,13 @@ class TelegramHandlers:
             self.client.send_message(chat_id, "📥 Mengunduh dan menerapkan wallpaper baru...")
             if self.client.download_file(file_id, dest_path):
                 try:
-                    subprocess.run(["swww", "img", dest_path], check=True)
+                    self.driver.set_wallpaper(dest_path)
                     self.client.send_message(
                         chat_id,
                         f"✅ Wallpaper berhasil diubah dan disimpan ke:\n`{dest_path}`",
                     )
+                except NotSupported as exc:
+                    self.client.send_message(chat_id, f"⚠️ {exc.reason}")
                 except Exception as e:
                     self.client.send_message(
                         chat_id, f"⚠️ Gagal menerapkan wallpaper dengan swww: {e}"

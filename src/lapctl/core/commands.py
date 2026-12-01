@@ -1,11 +1,9 @@
-"""Core command handlers returning Result objects and registering all commands."""
+"""Core command handlers delegating OS operations to BaseDriver."""
 
 from __future__ import annotations
 
 import os
-import shutil
 import socket
-import subprocess
 import time
 import urllib.parse
 from typing import Any
@@ -17,6 +15,7 @@ from lapctl.core.keyboards import (
     get_start_buttons,
     get_status_buttons,
 )
+from lapctl.drivers.base import BaseDriver, NotSupported
 from lapctl.registry import Command, CommandContext, CommandRegistry
 from lapctl.results import (
     Audio,
@@ -53,84 +52,8 @@ TEXT_MAP: dict[str, str] = {
 }
 
 
-def get_system_status() -> str:
-    """Collect battery, RAM, CPU load, volume, brightness, and WiFi status."""
-    status: list[str] = []
-
-    bat_path = "/sys/class/power_supply/BAT0/capacity"
-    if os.path.exists(bat_path):
-        with open(bat_path, "r") as f:
-            cap = f.read().strip()
-        status_path = "/sys/class/power_supply/BAT0/status"
-        state = ""
-        if os.path.exists(status_path):
-            with open(status_path, "r") as f:
-                state = f" ({f.read().strip()})"
-        status.append(f"🔋 *Baterai:* {cap}%{state}")
-
-    try:
-        mem_total = 0
-        mem_avail = 0
-        with open("/proc/meminfo", "r") as f:
-            for line in f:
-                if "MemTotal" in line:
-                    mem_total = int(line.split()[1])
-                if "MemAvailable" in line:
-                    mem_avail = int(line.split()[1])
-        if mem_total > 0:
-            ram_used = mem_total - mem_avail
-            ram_pct = round((ram_used / mem_total) * 100, 1)
-            status.append(
-                f"🧠 *RAM Terpakai:* {ram_pct}% "
-                f"({round(ram_used / 1024 / 1024, 2)} GB / {round(mem_total / 1024 / 1024, 2)} GB)"
-            )
-    except Exception:
-        pass
-
-    try:
-        load = os.getloadavg()
-        status.append(f"💻 *Load Avg:* {load[0]}, {load[1]}, {load[2]}")
-    except Exception:
-        pass
-
-    try:
-        vol_out = subprocess.check_output(
-            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], text=True
-        ).strip()
-        status.append(f"🔊 *Audio:* {vol_out}")
-    except Exception:
-        pass
-
-    try:
-        bright_out = subprocess.check_output(["brightnessctl", "-m"], text=True).strip()
-        parts = bright_out.split(",")
-        if len(parts) >= 4:
-            status.append(f"💡 *Kecerahan:* {parts[3]}")
-    except Exception:
-        pass
-
-    try:
-        wifi_out = subprocess.check_output(
-            ["nmcli", "-t", "-f", "active,ssid,signal", "dev", "wifi"], text=True
-        )
-        connected_wifi = ""
-        for line in wifi_out.splitlines():
-            if line.startswith("yes:"):
-                parts = line.split(":")
-                if len(parts) >= 3:
-                    connected_wifi = f"📶 *WiFi:* {parts[1]} ({parts[2]}%)"
-                    break
-        if connected_wifi:
-            status.append(connected_wifi)
-        else:
-            status.append("📶 *WiFi:* Terputus")
-    except Exception:
-        pass
-
-    return "\n".join(status)
-
-
 def handle_password_input(
+    driver: BaseDriver,
     chat_id: int | str,
     password: str,
     password_msg_id: int | None,
@@ -149,50 +72,15 @@ def handle_password_input(
         return results
 
     try:
-        proc = subprocess.run(
-            ["sudo", "-S", "-k", "true"],
-            input=password + "\n",
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        if proc.returncode == 0:
-            is_locked = False
-            try:
-                res_locked = subprocess.run(["hyprctl", "locked"], capture_output=True, text=True)
-                if res_locked.returncode == 0 and "true" in res_locked.stdout.lower():
-                    is_locked = True
-            except Exception:
-                pass
-
-            hyprlock_running = False
-            try:
-                res_pgrep = subprocess.run(["pgrep", "hyprlock"], capture_output=True)
-                if res_pgrep.returncode == 0:
-                    hyprlock_running = True
-            except Exception:
-                pass
-
-            if not is_locked and not hyprlock_running:
-                results.append(Text("🔓 *Laptop Anda sudah dalam keadaan tidak terkunci.*"))
-                return results
-
-            if hyprlock_running:
-                subprocess.run(["pkill", "-9", "hyprlock"])
-            else:
-                subprocess.run(["pkill", "-9", "hyprlock"])
-                subprocess.run(["hyprctl", "keyword", "misc:allow_session_lock_restore", "1"])
-                subprocess.run(
-                    ["hyprctl", "--instance", "0", "keyword", "misc:allow_session_lock_restore", "1"]
-                )
-                subprocess.run(["hyprctl", "dispatch", "exec", "hyprlock"])
-                subprocess.run(["hyprctl", "--instance", "0", "dispatch", "exec", "hyprlock"])
-                time.sleep(0.8)
-                subprocess.run(["pkill", "-9", "hyprlock"])
-
-            results.append(Text("🔓 *Laptop berhasil dibuka kunci!*"))
-        else:
+        ok, status = driver.unlock_with_password(password)
+        if not ok:
             results.append(Text("❌ *Password salah!* Gagal membuka kunci laptop."))
+        elif status == "already_unlocked":
+            results.append(Text("🔓 *Laptop Anda sudah dalam keadaan tidak terkunci.*"))
+        else:
+            results.append(Text("🔓 *Laptop berhasil dibuka kunci!*"))
+    except NotSupported as exc:
+        results.append(Text(f"⚠️ {exc.reason}"))
     except Exception as e:
         results.append(Text(f"⚠️ *Terjadi kesalahan saat verifikasi password:* {e}"))
 
@@ -249,8 +137,10 @@ def _cmd_youtube(ctx: CommandContext) -> CommandOutput:
     query = urllib.parse.quote(ctx.args)
     youtube_url = f"https://www.youtube.com/results?search_query={query}"
     try:
-        subprocess.Popen(["xdg-open", youtube_url])
+        ctx.driver.open_url(youtube_url)
         return Text(f"Membuka YouTube untuk pencarian: *{ctx.args}*...")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal membuka browser: {e}")
 
@@ -258,11 +148,13 @@ def _cmd_youtube(ctx: CommandContext) -> CommandOutput:
 def _cmd_ss(ctx: CommandContext) -> CommandOutput:
     photo_path = "/tmp/telegram_ss.png"
     try:
-        subprocess.run(["grim", photo_path], check=True)
+        ctx.driver.screenshot(photo_path)
         return [
             Text("Mengambil screenshot..."),
             Image(path=photo_path, caption="Screenshot layar laptop saat ini", cleanup=True),
         ]
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal mengambil screenshot (pastikan `grim` terinstal): {e}")
 
@@ -270,32 +162,15 @@ def _cmd_ss(ctx: CommandContext) -> CommandOutput:
 def _cmd_cam(ctx: CommandContext) -> CommandOutput:
     photo_path = "/tmp/telegram_cam.jpg"
     try:
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-f",
-                "v4l2",
-                "-video_size",
-                "640x480",
-                "-i",
-                "/dev/video0",
-                "-ss",
-                "00:00:01",
-                "-frames:v",
-                "1",
-                photo_path,
-                "-y",
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        ctx.driver.webcam_photo(photo_path)
         if os.path.exists(photo_path):
             return [
                 Text("Mengambil foto webcam..."),
                 Image(path=photo_path, caption="Foto dari webcam laptop", cleanup=True),
             ]
         return Text("Gagal mengambil foto (file output tidak ditemukan).")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(
             f"Gagal mengambil foto dari webcam (pastikan webcam terhubung dan ffmpeg terinstal): {e}"
@@ -314,30 +189,15 @@ def _cmd_vid(ctx: CommandContext) -> CommandOutput:
 
     video_path = "/tmp/telegram_webcam.mp4"
     try:
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-f",
-                "v4l2",
-                "-video_size",
-                "640x480",
-                "-i",
-                "/dev/video0",
-                "-t",
-                str(duration),
-                video_path,
-                "-y",
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        ctx.driver.webcam_video(video_path, duration)
         if os.path.exists(video_path):
             return [
                 Text(f"📹 Merekam video webcam selama {duration} detik..."),
                 Video(path=video_path, caption=f"Video webcam ({duration} detik)", cleanup=True),
             ]
         return Text("Gagal merekam video (file output tidak ditemukan).")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal merekam video: {e}")
 
@@ -354,28 +214,15 @@ def _cmd_record(ctx: CommandContext) -> CommandOutput:
 
     voice_path = "/tmp/telegram_record.ogg"
     try:
-        subprocess.run(
-            [
-                "ffmpeg",
-                "-f",
-                "pulse",
-                "-i",
-                "default",
-                "-t",
-                str(duration),
-                voice_path,
-                "-y",
-            ],
-            check=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        ctx.driver.record_audio(voice_path, duration)
         if os.path.exists(voice_path):
             return [
                 Text(f"🎙️ Merekam suara selama {duration} detik..."),
                 Audio(path=voice_path, caption=f"Rekaman suara ({duration} detik)", cleanup=True),
             ]
         return Text("Gagal merekam suara (file output tidak ditemukan).")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal merekam suara: {e}")
 
@@ -408,22 +255,16 @@ def _cmd_say(ctx: CommandContext) -> CommandOutput:
     try:
         encoded_text = urllib.parse.quote(text_to_say)
         tts_url = f"https://translate.google.com/translate_tts?ie=UTF-8&tl={lang}&client=tw-ob&q={encoded_text}"
-        mpv_args = [
-            "mpv",
-            "--no-video",
-            "--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-        ]
-        if loop_count > 1:
-            mpv_args.append(f"--loop-file={loop_count - 1}")
-        mpv_args.append(tts_url)
-        subprocess.Popen(mpv_args)
+        ctx.driver.play_audio_url(tts_url, loop_count=loop_count)
         return Text(f'🗣️ Membacakan teks sebanyak {loop_count} kali: "{text_to_say}"...')
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal membacakan teks: {e}")
 
 
 def _cmd_status(ctx: CommandContext) -> CommandOutput:
-    status_text = get_system_status()
+    status_text = ctx.driver.get_system_status()
     return Buttons(
         text=status_text if status_text else "Gagal mengambil info status sistem.",
         rows=get_status_buttons(),
@@ -440,26 +281,9 @@ def _cmd_none(ctx: CommandContext) -> CommandOutput:
 
 def _cmd_health(ctx: CommandContext) -> CommandOutput:
     try:
-        with open("/proc/uptime", "r") as f:
-            uptime_seconds = float(f.readline().split()[0])
-        uptime_str = f"{int(uptime_seconds // 3600)}j {int((uptime_seconds % 3600) // 60)}m"
-
-        temp = "N/A"
-        for path in [
-            "/sys/class/thermal/thermal_zone0/temp",
-            "/sys/class/hwmon/hwmon0/temp1_input",
-            "/sys/class/hwmon/hwmon1/temp1_input",
-        ]:
-            if os.path.exists(path):
-                with open(path, "r") as f:
-                    temp = f"{round(int(f.read().strip()) / 1000.0, 1)}°C"
-                    break
-
-        total, used, free = shutil.disk_usage("/")
-        disk_used_pct = round((used / total) * 100, 1)
-        disk_free_gb = round(free / (1024**3), 1)
-        disk_total_gb = round(total / (1024**3), 1)
-
+        uptime_str, temp, disk_used_pct, disk_free_gb, disk_total_gb = (
+            ctx.driver.get_system_health()
+        )
         health_info = (
             f"🩺 *Kesehatan Sistem:*\n\n"
             f"⏱️ *Uptime:* {uptime_str}\n"
@@ -467,28 +291,28 @@ def _cmd_health(ctx: CommandContext) -> CommandOutput:
             f"💾 *Penyimpanan (/):* {disk_used_pct}% terpakai ({disk_free_gb} GB bebas dari {disk_total_gb} GB)"
         )
         return Text(health_info)
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"❌ Gagal mengambil info kesehatan: {e}")
 
 
 def _cmd_ps(ctx: CommandContext) -> CommandOutput:
     try:
-        out = subprocess.check_output(
-            "ps -eo pid,%cpu,%mem,comm --sort=-%cpu | head -n 11", shell=True, text=True
-        )
+        out = ctx.driver.list_processes()
         return Text(f"⚙️ *Proses Teratas (Sort CPU):*\n```\n{out}\n```")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"❌ Gagal mendapatkan daftar proses: {e}")
 
 
 def _cmd_logs(ctx: CommandContext) -> CommandOutput:
     try:
-        out = subprocess.check_output(
-            "journalctl --user -u telegram-remote-bot.service -n 20 --no-pager",
-            shell=True,
-            text=True,
-        )
+        out = ctx.driver.get_logs()
         return Text(f"📜 *Log Bot 20 Baris Terakhir:*\n```\n{out}\n```")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"❌ Gagal mengambil log: {e}")
 
@@ -496,12 +320,14 @@ def _cmd_logs(ctx: CommandContext) -> CommandOutput:
 def _cmd_mouse(ctx: CommandContext) -> CommandOutput:
     if not ctx.args:
         try:
-            pos = subprocess.check_output(["hyprctl", "cursorpos"], text=True).strip()
+            pos = ctx.driver.get_cursor_pos()
             return Text(
                 f"🖱 *Posisi Kursor:* `{pos}`\n\n*Penggunaan:*\n"
                 "- `/mouse move <x> <y>` - Pindahkan kursor\n"
                 "- `/mouse click` - Klik kiri (via xdotool)"
             )
+        except NotSupported:
+            raise
         except Exception as e:
             return Text(f"🖱 Gagal mendapatkan posisi kursor: {e}")
 
@@ -511,14 +337,18 @@ def _cmd_mouse(ctx: CommandContext) -> CommandOutput:
         try:
             x = int(parts_mouse[1])
             y = int(parts_mouse[2])
-            subprocess.run(["hyprctl", "dispatch", "movecursor", f"{x} {y}"], check=True)
+            ctx.driver.move_cursor(x, y)
             return Text(f"🖱 Kursor dipindahkan ke `{x}, {y}`.")
+        except NotSupported:
+            raise
         except Exception as e:
             return Text(f"❌ Gagal memindahkan kursor: {e}")
     if sub == "click":
         try:
-            subprocess.run(["xdotool", "click", "1"], check=True)
+            ctx.driver.mouse_click()
             return Text("🖱 Melakukan klik kiri (via xdotool).")
+        except NotSupported:
+            raise
         except Exception as e:
             return Text(
                 f"❌ Gagal klik (xdotool tidak berjalan atau sedang di luar XWayland): {e}"
@@ -535,13 +365,17 @@ def _cmd_keyboard(ctx: CommandContext) -> CommandOutput:
     if parts_kb[0].lower() == "key" and len(parts_kb) > 1:
         key = parts_kb[1]
         try:
-            subprocess.run(["xdotool", "key", key], check=True)
+            ctx.driver.keyboard_key(key)
             return Text(f"⌨️ Menekan tombol: `{key}`")
+        except NotSupported:
+            raise
         except Exception as e:
             return Text(f"❌ Gagal menekan tombol: {e}")
     try:
-        subprocess.run(["xdotool", "type", ctx.args], check=True)
+        ctx.driver.keyboard_type(ctx.args)
         return Text(f"⌨️ Mengetik teks: `{ctx.args}`")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"❌ Gagal mengetik teks (pastikan xdotool berjalan): {e}")
 
@@ -550,11 +384,12 @@ def _cmd_find(ctx: CommandContext) -> CommandOutput:
     if not ctx.args:
         return Text("Gunakan format: `/find <nama_file>`")
     try:
-        cmd_find = f"find ~ -iname '*{ctx.args}*' 2>/dev/null | head -n 15"
-        out = subprocess.check_output(cmd_find, shell=True, text=True)
+        out = ctx.driver.find_files(ctx.args)
         if out.strip():
             return Text(f"🔎 *Hasil pencarian:*\n```\n{out}\n```")
         return Text("❌ File tidak ditemukan.")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"❌ Gagal mencari file: {e}")
 
@@ -578,37 +413,9 @@ def _cmd_screenrecord(ctx: CommandContext) -> CommandOutput:
         except Exception:
             pass
 
-    if (
-        subprocess.run(
-            ["which", "wf-recorder"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        ).returncode
-        != 0
-    ):
-        return Text(
-            "⚠️ *Perlu Menginstal wf-recorder*\n\n"
-            "Fitur perekaman layar membutuhkan `wf-recorder`. Silakan jalankan perintah ini di terminal laptop Anda:\n"
-            "`sudo pacman -S wf-recorder`"
-        )
-
     video_path = "/tmp/telegram_screen.mp4"
     try:
-        if os.path.exists(video_path):
-            os.remove(video_path)
-
-        subprocess.run(
-            [
-                "timeout",
-                "--signal=SIGINT",
-                str(duration),
-                "wf-recorder",
-                "-f",
-                video_path,
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        time.sleep(0.5)
-
+        ctx.driver.screenrecord(video_path, duration)
         if os.path.exists(video_path) and os.path.getsize(video_path) > 0:
             return [
                 Text(f"🖥 Merekam layar selama {duration} detik..."),
@@ -619,28 +426,23 @@ def _cmd_screenrecord(ctx: CommandContext) -> CommandOutput:
                 ),
             ]
         return Text("❌ Gagal merekam layar (file output kosong atau tidak ditemukan).")
+    except NotSupported as exc:
+        return Text(exc.reason)
     except Exception as e:
         return Text(f"❌ Gagal merekam layar: {e}")
 
 
 def _cmd_network(ctx: CommandContext) -> CommandOutput:
     try:
-        ping_out = "N/A"
-        try:
-            ping_res = subprocess.check_output(["ping", "-c", "1", "8.8.8.8"], text=True)
-            for line in ping_res.splitlines():
-                if "time=" in line:
-                    ping_out = line.split("time=")[1].split()[0] + " ms"
-        except Exception:
-            ping_out = "RTO / Tidak terhubung internet"
-
-        interfaces = subprocess.check_output(["ip", "-br", "addr", "show", "up"], text=True)
+        ping_out, interfaces = ctx.driver.get_network_info()
         network_info = (
             f"📡 *Informasi Jaringan:*\n\n"
             f"⚡ *Ping Latency:* {ping_out}\n\n"
             f"🔗 *Antarmuka Aktif:* \n```\n{interfaces}\n```"
         )
         return Text(network_info)
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"❌ Gagal mengambil informasi jaringan: {e}")
 
@@ -649,23 +451,26 @@ def _cmd_setclip(ctx: CommandContext) -> CommandOutput:
     if not ctx.args:
         return Text("Gunakan format: `/setclip <teks>` atau `/copy <teks>`")
     try:
-        process = subprocess.Popen(["wl-copy"], stdin=subprocess.PIPE, text=True)
-        process.communicate(input=ctx.args)
-        if process.returncode == 0:
+        rc = ctx.driver.set_clipboard(ctx.args)
+        if rc == 0:
             return Text(f"📋 Teks berhasil disalin ke clipboard laptop:\n`{ctx.args}`")
-        return Text(f"❌ Gagal menyalin ke clipboard (exit code: {process.returncode})")
+        return Text(f"❌ Gagal menyalin ke clipboard (exit code: {rc})")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"❌ Gagal menyalin ke clipboard: {e}")
 
 
 def _cmd_getclip(ctx: CommandContext) -> CommandOutput:
     try:
-        out = subprocess.check_output(["wl-paste"], text=True)
+        out = ctx.driver.get_clipboard()
+        if out == "":
+            return Text("📋 Clipboard laptop kosong.")
         if out.strip():
             return Text(f"📋 *Clipboard laptop saat ini:*\n```\n{out}\n```")
         return Text("📋 Clipboard laptop kosong atau tidak berisi teks.")
-    except subprocess.CalledProcessError:
-        return Text("📋 Clipboard laptop kosong.")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"❌ Gagal membaca clipboard: {e}")
 
@@ -688,8 +493,10 @@ def _cmd_brightness(ctx: CommandContext) -> CommandOutput:
         level = int(ctx.args)
         if level < 0 or level > 100:
             raise ValueError
-        subprocess.run(["brightnessctl", "set", f"{level}%"], check=True)
+        ctx.driver.set_brightness(level)
         return Text(f"💡 Kecerahan layar diatur ke *{level}%*")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(
             f"Gagal mengatur kecerahan: {e}. Pastikan format angka benar (0-100)."
@@ -698,29 +505,16 @@ def _cmd_brightness(ctx: CommandContext) -> CommandOutput:
 
 def _cmd_lock(ctx: CommandContext) -> CommandOutput:
     try:
-        subprocess.Popen(["hyprlock"])
+        ctx.driver.lock_screen()
         return Text("Mengunci layar...")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal mengunci layar: {e}")
 
 
 def _cmd_unlock(ctx: CommandContext) -> CommandOutput:
-    locked = False
-    try:
-        res_locked = subprocess.run(["hyprctl", "locked"], capture_output=True, text=True)
-        if res_locked.returncode == 0 and "true" in res_locked.stdout.lower():
-            locked = True
-    except Exception:
-        pass
-
-    if not locked:
-        try:
-            res_pgrep = subprocess.run(["pgrep", "hyprlock"], capture_output=True)
-            if res_pgrep.returncode == 0:
-                locked = True
-        except Exception:
-            pass
-
+    locked = ctx.driver.is_screen_locked()
     msg = "🔑 *Silakan masukkan password laptop Anda untuk membuka kunci:*"
     if not locked:
         msg = "🔑 *Silakan masukkan password laptop Anda untuk membuka kunci (Catatan: Layar tidak terdeteksi terkunci secara normal, kemungkinan lockscreen crash/lockdead):*"
@@ -756,50 +550,50 @@ def _cmd_volume(ctx: CommandContext) -> CommandOutput:
         vol = int(ctx.args)
         if vol < 0 or vol > 100:
             raise ValueError
-        vol_scale = vol / 100.0
-        subprocess.run(
-            ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", f"{vol_scale}"], check=True
-        )
-        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], check=False)
+        ctx.driver.set_volume(vol)
         return Text(f"🔊 Volume berhasil diatur ke *{vol}%*")
+    except NotSupported:
+        raise
     except Exception:
         return Text("Gagal mengatur volume. Pastikan format angka benar (0-100).")
 
 
 def _cmd_mute(ctx: CommandContext) -> CommandOutput:
     try:
-        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "1"], check=True)
+        ctx.driver.set_mute(True)
         return Text("🔇 Suara laptop berhasil di-mute.")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal me-mute: {e}")
 
 
 def _cmd_unmute(ctx: CommandContext) -> CommandOutput:
     try:
-        subprocess.run(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"], check=True)
+        ctx.driver.set_mute(False)
         return Text("🔊 Suara laptop berhasil di-unmute.")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal meng-unmute: {e}")
 
 
 def _cmd_volup(ctx: CommandContext) -> CommandOutput:
     try:
-        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.05+"], check=True)
-        vol_out = subprocess.check_output(
-            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], text=True
-        ).strip()
+        vol_out = ctx.driver.step_volume("0.05+")
         return Text(f"🔊 Volume dinaikkan: *{vol_out}*")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal menaikkan volume: {e}")
 
 
 def _cmd_voldown(ctx: CommandContext) -> CommandOutput:
     try:
-        subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.05-"], check=True)
-        vol_out = subprocess.check_output(
-            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], text=True
-        ).strip()
+        vol_out = ctx.driver.step_volume("0.05-")
         return Text(f"🔉 Volume diturunkan: *{vol_out}*")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal menurunkan volume: {e}")
 
@@ -807,8 +601,10 @@ def _cmd_voldown(ctx: CommandContext) -> CommandOutput:
 def _make_media_handler(action: str):
     def _handler(ctx: CommandContext) -> CommandOutput:
         try:
-            subprocess.run(["playerctl", action], check=True)
+            ctx.driver.media_control(action)  # type: ignore[arg-type]
             return Text(f"🎵 Media: *{action.capitalize()}*")
+        except NotSupported:
+            raise
         except Exception as e:
             return Text(f"Gagal mengontrol media: {e}")
 
@@ -816,17 +612,12 @@ def _make_media_handler(action: str):
 
 
 def _cmd_beep(ctx: CommandContext) -> CommandOutput:
-    sound_map = {
-        "normal": "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga",
-        "alert": "/usr/share/sounds/freedesktop/stereo/suspend-error.oga",
-        "camera": "/usr/share/sounds/freedesktop/stereo/camera-shutter.oga",
-        "success": "/usr/share/sounds/freedesktop/stereo/complete.oga",
-    }
     sound_type = ctx.args.lower().strip() if ctx.args else "normal"
-    sound_file = sound_map.get(sound_type, sound_map["normal"])
     try:
-        subprocess.Popen(["paplay", sound_file])
+        ctx.driver.play_beep(sound_type)
         return Text(f"🔊 Memutar suara beep ({sound_type})...")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal memutar suara: {e}")
 
@@ -871,11 +662,13 @@ def _cmd_carihp(ctx: CommandContext) -> CommandOutput:
 
 def _cmd_openfindmydevice(ctx: CommandContext) -> CommandOutput:
     try:
-        subprocess.Popen(["xdg-open", "https://www.google.com/android/find"])
+        ctx.driver.open_url("https://www.google.com/android/find")
         return Text(
             "🌐 *Google Find My Device telah dibuka di browser laptop!*\n\n"
             "Silakan lihat layar laptop Anda, lalu klik tombol **Putar Suara** (*Play Sound*)."
         )
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal membuka browser laptop: {e}")
 
@@ -892,10 +685,12 @@ def _cmd_notify(ctx: CommandContext) -> CommandOutput:
         message = parts_notify[1].strip()
 
     try:
-        subprocess.run(["notify-send", title, message, "-i", "terminal"], check=True)
+        ctx.driver.notify(title, message)
         return Text(
             f"💬 Notifikasi dikirim ke laptop:\n*Title:* {title}\n*Message:* {message}"
         )
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal mengirim notifikasi: {e}")
 
@@ -912,8 +707,10 @@ def _cmd_wallpaper(ctx: CommandContext) -> CommandOutput:
         return Text("❌ Gambar tidak ditemukan di path tersebut.")
 
     try:
-        subprocess.run(["swww", "img", path], check=True)
+        ctx.driver.set_wallpaper(path)
         return Text("✅ Wallpaper berhasil diubah!")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal mengganti wallpaper: {e}")
 
@@ -1034,8 +831,10 @@ def _cmd_download(ctx: CommandContext) -> CommandOutput:
 def _cmd_suspend(ctx: CommandContext) -> CommandOutput:
     time.sleep(1)
     try:
-        subprocess.run(["systemctl", "suspend"])
+        ctx.driver.power_action("suspend")
         return Text("💤 Laptop akan ditidurkan (suspend)...")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal suspend: {e}")
 
@@ -1043,8 +842,10 @@ def _cmd_suspend(ctx: CommandContext) -> CommandOutput:
 def _cmd_reboot(ctx: CommandContext) -> CommandOutput:
     time.sleep(1)
     try:
-        subprocess.run(["systemctl", "reboot"])
+        ctx.driver.power_action("reboot")
         return Text("🔄 Laptop akan di-reboot...")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal reboot: {e}")
 
@@ -1052,8 +853,10 @@ def _cmd_reboot(ctx: CommandContext) -> CommandOutput:
 def _cmd_shutdown(ctx: CommandContext) -> CommandOutput:
     time.sleep(1)
     try:
-        subprocess.run(["systemctl", "poweroff"])
+        ctx.driver.power_action("shutdown")
         return Text("🔌 Laptop akan dimatikan (shutdown)...")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"Gagal mematikan laptop: {e}")
 
@@ -1063,16 +866,16 @@ def _cmd_cmd(ctx: CommandContext) -> CommandOutput:
         return Text("Gunakan format: `/cmd <perintah terminal>`")
 
     try:
-        out = subprocess.check_output(
-            ctx.args, shell=True, text=True, stderr=subprocess.STDOUT, timeout=15
-        )
+        out = ctx.driver.run_shell(ctx.args, timeout=15)
         if not out.strip():
             out = "(Perintah selesai dijalankan, tidak ada output)"
         if len(out) > 4000:
             out = out[:4000] + "\n... (output terlalu panjang, dipotong)"
         return Text(f"Output:\n```\n{out}\n```")
-    except subprocess.TimeoutExpired:
+    except TimeoutError:
         return Text("⚠️ Perintah melampaui batas waktu 15 detik.")
+    except NotSupported:
+        raise
     except Exception as e:
         return Text(f"⚠️ Gagal mengeksekusi perintah:\n`{e}`")
 
@@ -1081,13 +884,11 @@ def build_default_registry() -> CommandRegistry:
     """Create and populate the default CommandRegistry with all commands."""
     reg = CommandRegistry()
 
-    # Navigation
     reg.register(Command("/start", _cmd_start, "R", "aman", description="Mulai bot"))
     reg.register(Command("/help", _cmd_help, "R", "aman", description="Daftar perintah"))
     reg.register(Command("/menu", _cmd_menu, "R", "aman", description="Menu kontrol"))
     reg.register(Command("/none", _cmd_none, "R", "aman", show_in_commands=False))
 
-    # Info
     reg.register(Command("/status", _cmd_status, "R", "aman", ("system_status",), description="Status laptop"))
     reg.register(Command("/health", _cmd_health, "R", "aman", ("system_health",), description="Kesehatan sistem"))
     reg.register(Command("/ps", _cmd_ps, "R", "aman", ("processes",), aliases=("/processes",), description="Proses teratas"))
@@ -1095,14 +896,12 @@ def build_default_registry() -> CommandRegistry:
     reg.register(Command("/network", _cmd_network, "R", "aman", ("network",), description="Info jaringan"))
     reg.register(Command("/ip", _cmd_ip, "R", "aman", ("network_ip",), description="IP lokal dan publik"))
 
-    # Power & Lock
     reg.register(Command("/lock", _cmd_lock, "C", "aman", ("lock",), description="Kunci layar"))
     reg.register(Command("/unlock", _cmd_unlock, "X", "lengkap", ("unlock",), description="Buka kunci layar"))
     reg.register(Command("/suspend", _cmd_suspend, "P", "aman", ("power",), description="Tidurkan laptop"))
     reg.register(Command("/reboot", _cmd_reboot, "P", "aman", ("power",), description="Restart laptop"))
     reg.register(Command("/shutdown", _cmd_shutdown, "P", "aman", ("power",), description="Matikan laptop"))
 
-    # Audio & Media
     reg.register(Command("/volume", _cmd_volume, "C", "aman", ("audio_volume",), description="Atur volume"))
     reg.register(Command("/mute", _cmd_mute, "C", "aman", ("audio_mute",), description="Bisukan suara"))
     reg.register(Command("/unmute", _cmd_unmute, "C", "aman", ("audio_mute",), description="Aktifkan suara"))
@@ -1114,18 +913,15 @@ def build_default_registry() -> CommandRegistry:
     reg.register(Command("/prev", _make_media_handler("previous"), "C", "aman", ("media",), description="Trek sebelumnya"))
     reg.register(Command("/beep", _cmd_beep, "C", "aman", ("audio_beep",), description="Putar suara beep"))
 
-    # Screen & Notify
     reg.register(Command("/brightness", _cmd_brightness, "C", "aman", ("brightness",), description="Atur kecerahan"))
     reg.register(Command("/notify", _cmd_notify, "C", "aman", ("notify",), description="Kirim notifikasi desktop"))
 
-    # Capture
     reg.register(Command("/ss", _cmd_ss, "S", "standar", ("screenshot",), aliases=("/screenshot",), description="Ambil screenshot"))
     reg.register(Command("/cam", _cmd_cam, "S", "standar", ("webcam_photo",), aliases=("/camera",), description="Foto webcam"))
     reg.register(Command("/vid", _cmd_vid, "S", "standar", ("webcam_video",), aliases=("/video", "/camvideo"), description="Video webcam"))
     reg.register(Command("/screenrecord", _cmd_screenrecord, "S", "standar", ("screenrecord",), aliases=("/scr",), description="Rekam layar"))
     reg.register(Command("/record", _cmd_record, "S", "standar", ("mic_record",), description="Rekam mikrofon"))
 
-    # Files & Clipboard
     reg.register(Command("/ls", _cmd_ls, "S", "standar", ("files_read",), description="Daftar file folder"))
     reg.register(Command("/find", _cmd_find, "S", "standar", ("files_read",), description="Cari file"))
     reg.register(Command("/download", _cmd_download, "S", "standar", ("files_read",), description="Unduh file"))
@@ -1133,17 +929,14 @@ def build_default_registry() -> CommandRegistry:
     reg.register(Command("/upload", _cmd_upload, "X", "lengkap", ("files_write",), description="Info upload file"))
     reg.register(Command("/setclip", _cmd_setclip, "X", "lengkap", ("clipboard_write",), aliases=("/copy",), description="Salin ke clipboard"))
 
-    # Browser & Appearance
     reg.register(Command("/youtube", _cmd_youtube, "C", "standar", ("browser",), description="Cari di YouTube"))
     reg.register(Command("/wallpaper", _cmd_wallpaper, "C", "standar", ("wallpaper",), description="Ubah wallpaper"))
 
-    # External (opt-in)
     reg.register(Command("/say", _cmd_say, "S", "standar", ("tts",), description="Bacakan teks (TTS)"))
     reg.register(Command("/loc", _cmd_loc, "S", "standar", ("geoip",), aliases=("/location",), description="Lokasi laptop"))
     reg.register(Command("/carihp", _cmd_carihp, "S", "standar", ("ntfy",), aliases=("/ringphone", "/bunyikanhp"), description="Cari HP"))
     reg.register(Command("/openfindmydevice", _cmd_openfindmydevice, "C", "standar", ("browser",), show_in_commands=False))
 
-    # Input & Shell
     reg.register(Command("/mouse", _cmd_mouse, "X", "lengkap", ("mouse",), description="Kontrol mouse"))
     reg.register(Command("/keyboard", _cmd_keyboard, "X", "lengkap", ("keyboard",), aliases=("/type",), description="Kontrol keyboard"))
     reg.register(Command("/cmd", _cmd_cmd, "X", "lengkap", ("shell",), description="Jalankan perintah shell"))
@@ -1154,6 +947,7 @@ def build_default_registry() -> CommandRegistry:
 def dispatch_command(
     registry: CommandRegistry,
     config: dict[str, Any],
+    driver: BaseDriver,
     chat_id: int | str,
     text: str,
 ) -> CommandOutput:
@@ -1177,6 +971,10 @@ def dispatch_command(
         command=cmd_name,
         args=args,
         config=config,
+        driver=driver,
         registry=registry,
     )
-    return command.handler(ctx)
+    try:
+        return command.handler(ctx)
+    except NotSupported as exc:
+        return Text(f"⚠️ {exc.reason}")

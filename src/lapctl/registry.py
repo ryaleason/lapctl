@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from lapctl.drivers.base import BaseDriver
 from lapctl.results import CommandOutput
 
 RiskLevel = Literal["R", "C", "S", "P", "X"]
@@ -26,6 +27,7 @@ class CommandContext:
     command: str
     args: str
     config: dict[str, Any]
+    driver: BaseDriver
     registry: CommandRegistry | None = None
 
 
