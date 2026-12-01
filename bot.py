@@ -92,87 +92,30 @@ def auto_detect_gui_env():
 auto_detect_gui_env()
 
 # Load Configuration
+SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src")
+if SRC_DIR not in sys.path:
+    sys.path.insert(0, SRC_DIR)
+
+from lapctl.channels.telegram.api import TelegramClient  # noqa: E402
+from lapctl.config import load_config  # noqa: E402
+
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
-
-def load_config():
-    if not os.path.exists(CONFIG_PATH):
-        print(f"Error: {CONFIG_PATH} tidak ditemukan.")
-        sys.exit(1)
-    with open(CONFIG_PATH, "r") as f:
-        return json.load(f)
-
-config = load_config()
+config = load_config(CONFIG_PATH)
 TOKEN = config.get("bot_token", "")
 ALLOWED_USER_ID = config.get("allowed_user_id", 0)
+client = TelegramClient(TOKEN)
 
-if not TOKEN or TOKEN == "MASUKKAN_TOKEN_BOT_ANDA_DI_SINI":
-    print("Silakan masukkan token bot Telegram Anda di config.json terlebih dahulu.")
-    sys.exit(1)
-
-if ALLOWED_USER_ID == 0:
-    print("Peringatan: allowed_user_id masih bernilai 0. Kirim pesan apa saja ke bot Anda")
-    print("untuk melihat Telegram User ID Anda di log terminal ini, lalu masukkan ke config.json.")
 
 def set_bot_status_online():
-    url_me = f"https://api.telegram.org/bot{TOKEN}/getMe"
-    try:
-        r = requests.get(url_me, timeout=10)
-        if r.status_code == 200:
-            res = r.json()
-            if res.get("ok"):
-                bot_name = res["result"]["first_name"]
-                
-                # One-time cleanup: Jika nama bot diawali dengan emoji status, bersihkan namanya sekali saja
-                if bot_name.startswith("🟢") or bot_name.startswith("🔴"):
-                    clean_name = bot_name.lstrip("🟢 ").lstrip("🔴 ")
-                    print(f"Membersihkan emoji dari nama bot menjadi: '{clean_name}'")
-                    r_name = requests.post(f"https://api.telegram.org/bot{TOKEN}/setMyName", json={"name": clean_name}, timeout=10)
-                    if r_name.status_code != 200 or not r_name.json().get("ok"):
-                        print(f"Gagal membersihkan emoji dari nama bot (rate limited): {r_name.text}")
-                
-                # Update bot short description
-                short_desc = f"Bot Aktif (Online) 🟢\nTerakhir aktif: {time.strftime('%H:%M:%S')}"
-                r_desc = requests.post(f"https://api.telegram.org/bot{TOKEN}/setMyShortDescription", json={"short_description": short_desc}, timeout=10)
-                
-                desc_ok = r_desc.status_code == 200 and r_desc.json().get("ok")
-                if desc_ok:
-                    print("Status deskripsi bot berhasil disetel ke ONLINE (🟢).")
-                    return True
-                else:
-                    print(f"Gagal menyetel deskripsi status online (API error): {r_desc.text}")
-                    return False
-    except Exception as e:
-        print(f"Gagal menyetel status online: {e}")
-    return False
+    return client.set_bot_status_online()
+
 
 def set_bot_status_offline():
-    try:
-        # Update bot short description to offline
-        short_desc = f"Bot Nonaktif (Offline) 🔴\nTerakhir aktif: {time.strftime('%d-%m-%Y %H:%M:%S')}"
-        r_desc = requests.post(f"https://api.telegram.org/bot{TOKEN}/setMyShortDescription", json={"short_description": short_desc}, timeout=10)
-        if r_desc.status_code == 200 and r_desc.json().get("ok"):
-            print("Status deskripsi bot berhasil disetel ke OFFLINE (🔴).")
-        else:
-            print(f"Gagal menyetel deskripsi status offline (API error): {r_desc.text}")
-    except Exception as e:
-        print(f"Gagal menyetel status offline: {e}")
+    client.set_bot_status_offline()
+
 
 def send_message(chat_id, text, reply_markup=None):
-    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    payload = {
-        "chat_id": chat_id, 
-        "text": text,
-        "parse_mode": "Markdown"
-    }
-    if reply_markup:
-        payload["reply_markup"] = reply_markup
-    try:
-        r = requests.post(url, json=payload, timeout=10)
-        if r.status_code == 200:
-            return r.json()
-    except Exception as e:
-        print(f"Gagal mengirim pesan: {e}")
-    return None
+    return client.send_message(chat_id, text, reply_markup=reply_markup)
 
 def battery_monitor_loop():
     low_battery_notified = False
@@ -260,107 +203,38 @@ def battery_monitor_loop():
             print(f"Error in battery monitor loop: {e}")
 
 def delete_message(chat_id, message_id):
-    url = f"https://api.telegram.org/bot{TOKEN}/deleteMessage"
-    payload = {
-        "chat_id": chat_id,
-        "message_id": message_id
-    }
-    try:
-        requests.post(url, json=payload, timeout=10)
-    except Exception as e:
-        print(f"Gagal menghapus pesan: {e}")
+    client.delete_message(chat_id, message_id)
+
 
 USER_STATES = {}
 
+
 def send_photo(chat_id, photo_path, caption=None):
-    url = f"https://api.telegram.org/bot{TOKEN}/sendPhoto"
-    try:
-        with open(photo_path, 'rb') as photo:
-            files = {'photo': photo}
-            payload = {'chat_id': chat_id}
-            if caption:
-                payload['caption'] = caption
-            requests.post(url, data=payload, files=files, timeout=20)
-    except Exception as e:
-        print(f"Gagal mengirim foto: {e}")
+    client.send_photo(chat_id, photo_path, caption=caption)
+
 
 def send_video(chat_id, video_path, caption=None):
-    url = f"https://api.telegram.org/bot{TOKEN}/sendVideo"
-    try:
-        with open(video_path, 'rb') as video:
-            files = {'video': video}
-            payload = {'chat_id': chat_id}
-            if caption:
-                payload['caption'] = caption
-            requests.post(url, data=payload, files=files, timeout=40)
-    except Exception as e:
-        print(f"Gagal mengirim video: {e}")
+    client.send_video(chat_id, video_path, caption=caption)
+
 
 def send_document(chat_id, document_path, caption=None):
-    url = f"https://api.telegram.org/bot{TOKEN}/sendDocument"
-    try:
-        with open(document_path, 'rb') as doc:
-            files = {'document': doc}
-            payload = {'chat_id': chat_id}
-            if caption:
-                payload['caption'] = caption
-            requests.post(url, data=payload, files=files, timeout=30)
-    except Exception as e:
-        print(f"Gagal mengirim dokumen: {e}")
+    client.send_document(chat_id, document_path, caption=caption)
+
 
 def send_voice(chat_id, voice_path, caption=None):
-    url = f"https://api.telegram.org/bot{TOKEN}/sendVoice"
-    try:
-        with open(voice_path, 'rb') as voice:
-            files = {'voice': voice}
-            payload = {'chat_id': chat_id}
-            if caption:
-                payload['caption'] = caption
-            requests.post(url, data=payload, files=files, timeout=30)
-    except Exception as e:
-        print(f"Gagal mengirim voice note: {e}")
+    client.send_voice(chat_id, voice_path, caption=caption)
+
 
 def send_location(chat_id, lat, lon):
-    url = f"https://api.telegram.org/bot{TOKEN}/sendLocation"
-    payload = {
-        "chat_id": chat_id,
-        "latitude": lat,
-        "longitude": lon
-    }
-    try:
-        requests.post(url, json=payload, timeout=10)
-    except Exception as e:
-        print(f"Gagal mengirim lokasi: {e}")
+    client.send_location(chat_id, lat, lon)
+
 
 def answer_callback_query(callback_query_id, text=None):
-    url = f"https://api.telegram.org/bot{TOKEN}/answerCallbackQuery"
-    payload = {"callback_query_id": callback_query_id}
-    if text:
-        payload["text"] = text
-    try:
-        requests.post(url, json=payload, timeout=10)
-    except Exception as e:
-        print(f"Gagal menjawab callback query: {e}")
+    client.answer_callback_query(callback_query_id, text=text)
+
 
 def download_file_from_telegram(file_id, dest_path):
-    url_file_info = f"https://api.telegram.org/bot{TOKEN}/getFile"
-    try:
-        r = requests.get(url_file_info, params={"file_id": file_id}, timeout=10)
-        if r.status_code == 200:
-            res = r.json()
-            file_path = res.get("result", {}).get("file_path")
-            if file_path:
-                download_url = f"https://api.telegram.org/file/bot{TOKEN}/{file_path}"
-                r_file = requests.get(download_url, stream=True, timeout=30)
-                if r_file.status_code == 200:
-                    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-                    with open(dest_path, "wb") as f:
-                        for chunk in r_file.iter_content(chunk_size=8192):
-                            f.write(chunk)
-                    return True
-    except Exception as e:
-        print(f"Gagal mengunduh file dari Telegram: {e}")
-    return False
+    return client.download_file(file_id, dest_path)
 
 def get_main_keyboard():
     # Menghapus reply keyboard kustom di Telegram agar hanya menggunakan inline keyboard di chat
