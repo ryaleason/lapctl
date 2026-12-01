@@ -97,6 +97,7 @@ if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
 from lapctl.channels.telegram.api import TelegramClient  # noqa: E402
+from lapctl.channels.telegram.poller import TelegramPoller  # noqa: E402
 from lapctl.config import load_config  # noqa: E402
 
 CONFIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
@@ -1310,138 +1311,69 @@ def sigterm_handler(signum, frame):
 signal.signal(signal.SIGTERM, sigterm_handler)
 signal.signal(signal.SIGINT, sigterm_handler)
 
+def _on_text(chat_id, text, message_id, username):
+    if chat_id in USER_STATES and USER_STATES[chat_id].get("state") == "WAITING_PASSWORD":
+        handle_password_input(chat_id, text, message_id)
+    else:
+        handle_command(chat_id, text)
+
+
+def _on_document(chat_id, file_id, file_name, username):
+    dest_dir = os.path.expanduser("~/Downloads/TelegramBot")
+    dest_path = os.path.join(dest_dir, file_name)
+    print(f"[Upload Dokumen] Dari: {username} | File: {file_name}")
+    send_message(chat_id, f"📥 Menerima file `{file_name}`...")
+    if download_file_from_telegram(file_id, dest_path):
+        send_message(chat_id, f"✅ File berhasil disimpan ke:\n`{dest_path}`")
+    else:
+        send_message(chat_id, f"❌ Gagal mengunduh file `{file_name}`.")
+
+
+def _on_photo(chat_id, file_id, caption, username):
+    if caption == "/wallpaper":
+        dest_dir = os.path.expanduser("~/Pictures/wallpapers")
+        file_name = "telegram_wallpaper.jpg"
+        dest_path = os.path.join(dest_dir, file_name)
+        print(f"[Upload Wallpaper] Dari: {username} | File: {file_name}")
+        send_message(chat_id, "📥 Mengunduh dan menerapkan wallpaper baru...")
+        if download_file_from_telegram(file_id, dest_path):
+            try:
+                subprocess.run(["swww", "img", dest_path], check=True)
+                send_message(chat_id, f"✅ Wallpaper berhasil diubah dan disimpan ke:\n`{dest_path}`")
+            except Exception as e:
+                send_message(chat_id, f"⚠️ Gagal menerapkan wallpaper dengan swww: {e}")
+        else:
+            send_message(chat_id, "❌ Gagal mengunduh foto.")
+    else:
+        file_name = f"photo_{int(time.time())}.jpg"
+        dest_dir = os.path.expanduser("~/Downloads/TelegramBot")
+        dest_path = os.path.join(dest_dir, file_name)
+        print(f"[Upload Foto] Dari: {username} | File: {file_name}")
+        send_message(chat_id, "📥 Menerima foto...")
+        if download_file_from_telegram(file_id, dest_path):
+            send_message(chat_id, f"✅ Foto berhasil disimpan ke:\n`{dest_path}`")
+        else:
+            send_message(chat_id, "❌ Gagal mengunduh foto.")
+
+
+def _on_callback(chat_id, cb_data, username):
+    handle_command(chat_id, cb_data)
+
+
 def main():
-    # Set status online
-    is_online_status_set = set_bot_status_online()
-    last_online_attempt = time.time()
-    
-    offset = None
-    print("="*40)
-    print("Telegram Remote Bot sedang berjalan...")
-    print("Tekan Ctrl+C untuk menghentikan.")
-    print("="*40)
-    
     # Jalankan monitoring baterai di background thread
     threading.Thread(target=battery_monitor_loop, daemon=True).start()
-    
-    try:
-        while True:
-            url = f"https://api.telegram.org/bot{TOKEN}/getUpdates"
-            params = {"timeout": 30}
-            if offset:
-                params["offset"] = offset
-            try:
-                r = requests.get(url, params=params, timeout=35)
-                if r.status_code == 200:
-                    # If polling is successful but status is not set online, try setting it
-                    if not is_online_status_set:
-                        current_time = time.time()
-                        if current_time - last_online_attempt > 60:
-                            is_online_status_set = set_bot_status_online()
-                            last_online_attempt = current_time
-                    data = r.json()
-                    if "result" in data:
-                        for update in data["result"]:
-                            auto_detect_gui_env()
-                            offset = update["update_id"] + 1
-                            
-                            # 1. Handle Message Updates
-                            message = update.get("message")
-                            if message:
-                                sender_id = message["from"]["id"]
-                                chat_id = message["chat"]["id"]
-                                username = message["from"].get("username", "Unknown")
 
-                                if sender_id == ALLOWED_USER_ID:
-                                    # Handle Text Commands
-                                    if "text" in message:
-                                        text = message["text"]
-                                        print(f"[Pesan Masuk] Dari: {username} (ID: {sender_id}) | Isi: {text}")
-                                        if chat_id in USER_STATES and USER_STATES[chat_id].get("state") == "WAITING_PASSWORD":
-                                            handle_password_input(chat_id, text, message.get("message_id"))
-                                        else:
-                                            handle_command(chat_id, text)
-                                    
-                                    # Handle Document Uploads
-                                    elif "document" in message:
-                                        doc = message["document"]
-                                        file_id = doc["file_id"]
-                                        file_name = doc.get("file_name", "upload")
-                                        dest_dir = os.path.expanduser("~/Downloads/TelegramBot")
-                                        dest_path = os.path.join(dest_dir, file_name)
-                                        print(f"[Upload Dokumen] Dari: {username} | File: {file_name}")
-                                        send_message(chat_id, f"📥 Menerima file `{file_name}`...")
-                                        if download_file_from_telegram(file_id, dest_path):
-                                            send_message(chat_id, f"✅ File berhasil disimpan ke:\n`{dest_path}`")
-                                        else:
-                                            send_message(chat_id, f"❌ Gagal mengunduh file `{file_name}`.")
-                                    
-                                    # Handle Photo Uploads
-                                    elif "photo" in message:
-                                        photo_list = message["photo"]
-                                        if photo_list:
-                                            largest_photo = photo_list[-1]
-                                            file_id = largest_photo["file_id"]
-                                            caption = message.get("caption", "").strip().lower()
-                                            
-                                            if caption == "/wallpaper":
-                                                dest_dir = os.path.expanduser("~/Pictures/wallpapers")
-                                                file_name = "telegram_wallpaper.jpg"
-                                                dest_path = os.path.join(dest_dir, file_name)
-                                                print(f"[Upload Wallpaper] Dari: {username} | File: {file_name}")
-                                                send_message(chat_id, "📥 Mengunduh dan menerapkan wallpaper baru...")
-                                                if download_file_from_telegram(file_id, dest_path):
-                                                    try:
-                                                        subprocess.run(["swww", "img", dest_path], check=True)
-                                                        send_message(chat_id, f"✅ Wallpaper berhasil diubah dan disimpan ke:\n`{dest_path}`")
-                                                    except Exception as e:
-                                                        send_message(chat_id, f"⚠️ Gagal menerapkan wallpaper dengan swww: {e}")
-                                                else:
-                                                    send_message(chat_id, "❌ Gagal mengunduh foto.")
-                                            else:
-                                                file_name = f"photo_{int(time.time())}.jpg"
-                                                dest_dir = os.path.expanduser("~/Downloads/TelegramBot")
-                                                dest_path = os.path.join(dest_dir, file_name)
-                                                print(f"[Upload Foto] Dari: {username} | File: {file_name}")
-                                                send_message(chat_id, "📥 Menerima foto...")
-                                                if download_file_from_telegram(file_id, dest_path):
-                                                    send_message(chat_id, f"✅ Foto berhasil disimpan ke:\n`{dest_path}`")
-                                                else:
-                                                    send_message(chat_id, "❌ Gagal mengunduh foto.")
-                                else:
-                                    text = message.get("text", "(bukan teks)")
-                                    print(f"[Akses Ditolak] Percobaan dari ID tidak dikenal: {sender_id} | Isi: {text}")
-                                    send_message(
-                                        chat_id, 
-                                        f"🔒 *Akses Ditolak!*\n\n"
-                                        f"Akun Anda belum didaftarkan di config.json.\n"
-                                        f"Silakan daftarkan ID Anda:\n"
-                                        f"👉 `\"allowed_user_id\": {sender_id}`"
-                                    )
-                            
-                            # 2. Handle Callback Query Updates
-                            elif "callback_query" in update:
-                                cb = update["callback_query"]
-                                sender_id = cb["from"]["id"]
-                                chat_id = cb["message"]["chat"]["id"]
-                                cb_data = cb.get("data", "")
-                                
-                                answer_callback_query(cb["id"])
-                                
-                                if sender_id == ALLOWED_USER_ID:
-                                    print(f"[Callback Query] Dari: {cb['from'].get('username', 'Unknown')} | Data: {cb_data}")
-                                    handle_command(chat_id, cb_data)
-                                else:
-                                    print(f"[Callback Query Akses Ditolak] Dari: {sender_id}")
-                                    send_message(
-                                        chat_id, 
-                                        f"🔒 *Akses Ditolak!*\n\n👉 `\"allowed_user_id\": {sender_id}`"
-                                    )
-            except Exception as e:
-                print(f"Error polling: {e}")
-                time.sleep(5)
-    finally:
-        set_bot_status_offline()
+    poller = TelegramPoller(
+        client=client,
+        allowed_user_id=ALLOWED_USER_ID,
+        on_text=_on_text,
+        on_document=_on_document,
+        on_photo=_on_photo,
+        on_callback=_on_callback,
+        on_before_update=auto_detect_gui_env,
+    )
+    poller.run()
 
 if __name__ == "__main__":
     main()
