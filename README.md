@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" alt="Lapctl" width="640" />
+  <img src="docs/image.png" alt="Lapctl" width="640" />
 </p>
 
 # Lapctl
