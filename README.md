@@ -4,6 +4,8 @@ Agent open source yang berjalan di laptop untuk mengendalikan laptop dari jarak 
 
 ## Privasi dan Keamanan
 
+- **100% Open Source ([Lisensi MIT](LICENSE)):** seluruh kode sumber terbuka dan dapat diperiksa/diaudit oleh siapa saja.
+- **Berjalan di laptop lokal masing-masing:** agent ini berjalan langsung di laptop/PC milik kamu sendiri menggunakan bot Telegram milikmu sendiri, **bukan di server milik developer**. Developer tidak memiliki akses ke token, perintah, file, maupun laptop kamu.
 - Pesan, screenshot, foto, dan file **melewati server Telegram**. Bot API tidak terenkripsi end-to-end. Pertimbangkan hal ini sebelum memakai fitur sensitif.
 - Lapctl tidak memiliki server, akun, atau telemetri.
 - Panggilan jaringan selain ke `api.telegram.org` hanya terjadi pada fitur eksternal yang diaktifkan sendiri oleh pengguna (TTS via Google Translate, geolokasi IP via `ip-api.com`, atau notifikasi `ntfy`).
