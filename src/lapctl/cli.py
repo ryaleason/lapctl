@@ -140,6 +140,42 @@ DOCTOR_TOOLS: list[tuple[str, str, str, dict[str, str]]] = [
     ),
 ]
 
+WINDOWS_TOOLS: list[tuple[str, str, str, str]] = [
+    ("ffmpeg", "Rekam layar (/screenrecord)", "winget install Gyan.FFmpeg", "Gyan.FFmpeg"),
+    ("mpv", "Pemutar TTS (/say)", "winget install mpv.net", "mpv.net"),
+]
+
+
+def _install_missing_windows_packages(ask_confirm: bool = True) -> bool:
+    missing = [(tool, pkg_id) for tool, _, _, pkg_id in WINDOWS_TOOLS if shutil.which(tool) is None]
+    if not missing:
+        return True
+    if shutil.which("winget") is None:
+        print("\nAlat opsional Windows belum terpasang (winget tidak ditemukan):")
+        for _, pkg_id in missing:
+            print(f"  - winget install -e --id {pkg_id}")
+        return False
+
+    print("\nPerintah instalasi alat opsional Windows:")
+    for _, pkg_id in missing:
+        print(f"  winget install -e --id {pkg_id}")
+
+    if ask_confirm:
+        ans = input("Pasang alat opsional yang kurang via winget sekarang? [y/N]: ").strip().lower()
+        if ans not in {"y", "ya", "yes"}:
+            return False
+
+    ok = True
+    for _, pkg_id in missing:
+        try:
+            res = subprocess.run(["winget", "install", "-e", "--id", pkg_id])
+            if res.returncode != 0:
+                ok = False
+        except Exception as e:
+            print(f"⚠️ Gagal memasang {pkg_id}: {e}")
+            ok = False
+    return ok
+
 
 def _detect_pkg_manager() -> str | None:
     for mgr, exe in (("pacman", "pacman"), ("apt", "apt-get"), ("dnf", "dnf")):
@@ -389,7 +425,9 @@ def cmd_setup() -> int:
     write_toml_config(cfg_path, data)
     print(f"\n✅ Konfigurasi disimpan ke {cfg_path} (izin owner-only).")
 
-    if not WindowsDriver.detect():
+    if WindowsDriver.detect():
+        _install_missing_windows_packages(ask_confirm=True)
+    else:
         _install_missing_packages(ask_confirm=True)
 
     install_svc = input("Pasang auto-start otomatis saat login? [Y/n]: ").strip().lower()
@@ -422,11 +460,22 @@ def cmd_doctor(install: bool = False) -> int:
         f"Konfigurasi ({cfg_path}): {'ada' if cfg_path.exists() else 'belum ada (jalankan lapctl setup)'}"
     )
     if WindowsDriver.detect():
-        has_ffmpeg = shutil.which("ffmpeg") is not None
-        has_mpv = shutil.which("mpv") is not None
         print("\nPemeriksaan alat opsional Windows:")
-        print(f"  - ffmpeg [{'OK' if has_ffmpeg else 'TIDAK ADA'}] Rekam layar (/screenrecord)")
-        print(f"  - mpv    [{'OK' if has_mpv else 'TIDAK ADA'}] TTS (/say)")
+        win_missing = 0
+        for tool, desc, hint, _ in WINDOWS_TOOLS:
+            found = shutil.which(tool) is not None
+            status = "OK" if found else "TIDAK ADA"
+            print(f"  - {tool:<14} [{status:<9}] {desc}")
+            if not found:
+                win_missing += 1
+                print(f"      Saran instalasi: {hint}")
+        if win_missing > 0:
+            if install:
+                _install_missing_windows_packages(ask_confirm=True)
+            else:
+                print("Jalankan 'lapctl doctor --install' untuk memasang alat opsional via winget.")
+        else:
+            print("\nSemua alat opsional Windows tersedia.")
         return 0
     print("\nPemeriksaan dependensi alat:")
 

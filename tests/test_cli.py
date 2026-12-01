@@ -114,3 +114,27 @@ def test_cli_doctor_install_runs_pacman(monkeypatch) -> None:
     assert calls[0][:4] == ["sudo", "pacman", "-S", "--needed"]
     assert "brightnessctl" in calls[0]
     assert "grim" not in calls[0]
+
+
+def test_cli_doctor_install_windows_runs_winget(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_which(name: str) -> str | None:
+        if name == "winget":
+            return "C:\\Windows\\System32\\winget.exe"
+        return None
+
+    monkeypatch.setattr("lapctl.cli.shutil.which", fake_which)
+    monkeypatch.setattr("lapctl.cli.WindowsDriver.detect", classmethod(lambda cls: True))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    monkeypatch.setattr(
+        "lapctl.cli.subprocess.run",
+        lambda cmd, **kw: calls.append(cmd) or type("R", (), {"returncode": 0})(),
+    )
+
+    rc = cli.main(["doctor", "--install"])
+    assert rc == 0
+    assert calls == [
+        ["winget", "install", "-e", "--id", "Gyan.FFmpeg"],
+        ["winget", "install", "-e", "--id", "mpv.net"],
+    ]
