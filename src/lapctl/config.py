@@ -138,9 +138,7 @@ def load_config(
 
     if not target.exists():
         legacy = (
-            Path(legacy_json_path)
-            if legacy_json_path is not None
-            else Path.cwd() / "config.json"
+            Path(legacy_json_path) if legacy_json_path is not None else Path.cwd() / "config.json"
         )
         if legacy.exists():
             migrate_legacy_json(legacy, target)

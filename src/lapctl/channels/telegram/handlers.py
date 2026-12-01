@@ -132,9 +132,7 @@ class TelegramHandlers:
                 except NotSupported as exc:
                     self.client.send_message(chat_id, f"⚠️ {exc.reason}")
                 except Exception as e:
-                    self.client.send_message(
-                        chat_id, f"⚠️ Gagal menerapkan wallpaper: {e}"
-                    )
+                    self.client.send_message(chat_id, f"⚠️ Gagal menerapkan wallpaper: {e}")
             else:
                 self.client.send_message(chat_id, "❌ Gagal mengunduh foto.")
         else:

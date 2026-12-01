@@ -37,12 +37,7 @@ def _button_to_dict(btn: Button) -> dict[str, str]:
 
 def buttons_to_reply_markup(buttons: Buttons) -> dict[str, Any]:
     """Convert a Buttons Result into Telegram inline_keyboard markup."""
-    return {
-        "inline_keyboard": [
-            [_button_to_dict(btn) for btn in row]
-            for row in buttons.rows
-        ]
-    }
+    return {"inline_keyboard": [[_button_to_dict(btn) for btn in row] for row in buttons.rows]}
 
 
 def _cleanup_if_needed(path: str, cleanup: bool) -> None:
@@ -101,9 +96,7 @@ def render_single(
     if isinstance(item, Text):
         return client.send_message(chat_id, item.text)
     if isinstance(item, Buttons):
-        return client.send_message(
-            chat_id, item.text, reply_markup=buttons_to_reply_markup(item)
-        )
+        return client.send_message(chat_id, item.text, reply_markup=buttons_to_reply_markup(item))
     if isinstance(item, Image):
         try:
             if os.path.exists(item.path) and os.path.getsize(item.path) > MAX_TELEGRAM_UPLOAD_BYTES:

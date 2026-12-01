@@ -35,7 +35,9 @@ class TelegramPoller:
         self.on_photo = on_photo
         self.on_callback = on_callback
         self.on_before_update = on_before_update
-        self._executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="lapctl-worker")
+        self._executor = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="lapctl-worker"
+        )
 
     def process_update(self, update: dict[str, Any], async_dispatch: bool = True) -> None:
         """Authorize and dispatch a single Telegram update."""

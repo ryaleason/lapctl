@@ -232,9 +232,7 @@ class TelegramClient:
         if text:
             payload["text"] = text
         try:
-            r = requests.post(
-                f"{self.base_url}/answerCallbackQuery", json=payload, timeout=10
-            )
+            r = requests.post(f"{self.base_url}/answerCallbackQuery", json=payload, timeout=10)
             return self._check_response(r, "answerCallbackQuery") is not None
         except Exception as e:
             logger.warning("answerCallbackQuery error: %s", e)
@@ -243,9 +241,7 @@ class TelegramClient:
     def download_file(self, file_id: str, dest_path: str) -> bool:
         """Fetch file metadata via getFile and stream-download it to dest_path."""
         try:
-            r = requests.get(
-                f"{self.base_url}/getFile", params={"file_id": file_id}, timeout=10
-            )
+            r = requests.get(f"{self.base_url}/getFile", params={"file_id": file_id}, timeout=10)
             res = self._check_response(r, "getFile")
             if not res:
                 return False

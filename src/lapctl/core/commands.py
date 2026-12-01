@@ -7,7 +7,6 @@ import socket
 import tempfile
 import time
 import urllib.parse
-from pathlib import Path
 from typing import Any, Literal
 
 import requests
@@ -357,9 +356,7 @@ def _cmd_mouse(ctx: CommandContext) -> CommandOutput:
         except NotSupported:
             raise
         except Exception as e:
-            return Text(
-                f"❌ Gagal klik (xdotool tidak berjalan atau sedang di luar XWayland): {e}"
-            )
+            return Text(f"❌ Gagal klik (xdotool tidak berjalan atau sedang di luar XWayland): {e}")
     return None
 
 
@@ -512,9 +509,7 @@ def _cmd_brightness(ctx: CommandContext) -> CommandOutput:
     except NotSupported:
         raise
     except Exception as e:
-        return Text(
-            f"Gagal mengatur kecerahan: {e}. Pastikan format angka benar (0-100)."
-        )
+        return Text(f"Gagal mengatur kecerahan: {e}. Pastikan format angka benar (0-100).")
 
 
 def _cmd_lock(ctx: CommandContext) -> CommandOutput:
@@ -654,7 +649,11 @@ def _cmd_carihp(ctx: CommandContext) -> CommandOutput:
     return Buttons(
         text=msg_text,
         rows=[
-            [Button(text="🔊 Putar Suara di HP (Google)", url="https://www.google.com/android/find")],
+            [
+                Button(
+                    text="🔊 Putar Suara di HP (Google)", url="https://www.google.com/android/find"
+                )
+            ],
             [Button(text="💻 Buka di Browser Laptop", callback_data="/openfindmydevice")],
         ],
     )
@@ -686,9 +685,7 @@ def _cmd_notify(ctx: CommandContext) -> CommandOutput:
 
     try:
         ctx.driver.notify(title, message)
-        return Text(
-            f"💬 Notifikasi dikirim ke laptop:\n*Title:* {title}\n*Message:* {message}"
-        )
+        return Text(f"💬 Notifikasi dikirim ke laptop:\n*Title:* {title}\n*Message:* {message}")
     except NotSupported:
         raise
     except Exception as e:
@@ -734,9 +731,7 @@ def _cmd_ip(ctx: CommandContext) -> CommandOutput:
         pass
 
     return Text(
-        "🌐 *Informasi IP Laptop*\n\n"
-        f"🏠 *IP Lokal:* `{local_ip}`\n"
-        f"🌍 *IP Publik:* `{public_ip}`"
+        f"🌐 *Informasi IP Laptop*\n\n🏠 *IP Lokal:* `{local_ip}`\n🌍 *IP Publik:* `{public_ip}`"
     )
 
 
@@ -921,58 +916,299 @@ def build_default_registry() -> CommandRegistry:
     reg.register(Command("/menu", _cmd_menu, "R", "aman", description="Menu kontrol"))
     reg.register(Command("/none", _cmd_none, "R", "aman", show_in_commands=False))
 
-    reg.register(Command("/status", _cmd_status, "R", "aman", ("system_status",), description="Status laptop"))
-    reg.register(Command("/health", _cmd_health, "R", "aman", ("system_health",), description="Kesehatan sistem"))
-    reg.register(Command("/ps", _cmd_ps, "R", "aman", ("processes",), aliases=("/processes",), description="Proses teratas"))
+    reg.register(
+        Command(
+            "/status", _cmd_status, "R", "aman", ("system_status",), description="Status laptop"
+        )
+    )
+    reg.register(
+        Command(
+            "/health", _cmd_health, "R", "aman", ("system_health",), description="Kesehatan sistem"
+        )
+    )
+    reg.register(
+        Command(
+            "/ps",
+            _cmd_ps,
+            "R",
+            "aman",
+            ("processes",),
+            aliases=("/processes",),
+            description="Proses teratas",
+        )
+    )
     reg.register(Command("/logs", _cmd_logs, "R", "aman", ("logs",), description="Log service bot"))
-    reg.register(Command("/network", _cmd_network, "R", "aman", ("network",), description="Info jaringan"))
-    reg.register(Command("/ip", _cmd_ip, "R", "aman", ("network_ip",), description="IP lokal dan publik"))
+    reg.register(
+        Command("/network", _cmd_network, "R", "aman", ("network",), description="Info jaringan")
+    )
+    reg.register(
+        Command("/ip", _cmd_ip, "R", "aman", ("network_ip",), description="IP lokal dan publik")
+    )
 
     reg.register(Command("/lock", _cmd_lock, "C", "aman", ("lock",), description="Kunci layar"))
-    reg.register(Command("/suspend", _make_power_prompt_handler("suspend", "Suspend"), "P", "aman", ("power",), description="Tidurkan laptop"))
-    reg.register(Command("/reboot", _make_power_prompt_handler("reboot", "Reboot"), "P", "aman", ("power",), description="Restart laptop"))
-    reg.register(Command("/shutdown", _make_power_prompt_handler("shutdown", "Shutdown"), "P", "aman", ("power",), description="Matikan laptop"))
+    reg.register(
+        Command(
+            "/suspend",
+            _make_power_prompt_handler("suspend", "Suspend"),
+            "P",
+            "aman",
+            ("power",),
+            description="Tidurkan laptop",
+        )
+    )
+    reg.register(
+        Command(
+            "/reboot",
+            _make_power_prompt_handler("reboot", "Reboot"),
+            "P",
+            "aman",
+            ("power",),
+            description="Restart laptop",
+        )
+    )
+    reg.register(
+        Command(
+            "/shutdown",
+            _make_power_prompt_handler("shutdown", "Shutdown"),
+            "P",
+            "aman",
+            ("power",),
+            description="Matikan laptop",
+        )
+    )
     reg.register(Command("/confirm", _cmd_confirm, "P", "aman", ("power",), show_in_commands=False))
     reg.register(Command("/cancel", _cmd_cancel, "P", "aman", show_in_commands=False))
 
-    reg.register(Command("/volume", _cmd_volume, "C", "aman", ("audio_volume",), description="Atur volume"))
-    reg.register(Command("/mute", _cmd_mute, "C", "aman", ("audio_mute",), description="Bisukan suara"))
-    reg.register(Command("/unmute", _cmd_unmute, "C", "aman", ("audio_mute",), description="Aktifkan suara"))
-    reg.register(Command("/volup", _cmd_volup, "C", "aman", ("audio_volume",), description="Naikkan volume"))
-    reg.register(Command("/voldown", _cmd_voldown, "C", "aman", ("audio_volume",), description="Turunkan volume"))
-    reg.register(Command("/play", _make_media_handler("play"), "C", "aman", ("media",), description="Putar media"))
-    reg.register(Command("/pause", _make_media_handler("pause"), "C", "aman", ("media",), description="Jeda media"))
-    reg.register(Command("/next", _make_media_handler("next"), "C", "aman", ("media",), description="Trek berikutnya"))
-    reg.register(Command("/prev", _make_media_handler("previous"), "C", "aman", ("media",), description="Trek sebelumnya"))
-    reg.register(Command("/beep", _cmd_beep, "C", "aman", ("audio_beep",), description="Putar suara beep"))
+    reg.register(
+        Command("/volume", _cmd_volume, "C", "aman", ("audio_volume",), description="Atur volume")
+    )
+    reg.register(
+        Command("/mute", _cmd_mute, "C", "aman", ("audio_mute",), description="Bisukan suara")
+    )
+    reg.register(
+        Command("/unmute", _cmd_unmute, "C", "aman", ("audio_mute",), description="Aktifkan suara")
+    )
+    reg.register(
+        Command("/volup", _cmd_volup, "C", "aman", ("audio_volume",), description="Naikkan volume")
+    )
+    reg.register(
+        Command(
+            "/voldown", _cmd_voldown, "C", "aman", ("audio_volume",), description="Turunkan volume"
+        )
+    )
+    reg.register(
+        Command(
+            "/play", _make_media_handler("play"), "C", "aman", ("media",), description="Putar media"
+        )
+    )
+    reg.register(
+        Command(
+            "/pause",
+            _make_media_handler("pause"),
+            "C",
+            "aman",
+            ("media",),
+            description="Jeda media",
+        )
+    )
+    reg.register(
+        Command(
+            "/next",
+            _make_media_handler("next"),
+            "C",
+            "aman",
+            ("media",),
+            description="Trek berikutnya",
+        )
+    )
+    reg.register(
+        Command(
+            "/prev",
+            _make_media_handler("previous"),
+            "C",
+            "aman",
+            ("media",),
+            description="Trek sebelumnya",
+        )
+    )
+    reg.register(
+        Command("/beep", _cmd_beep, "C", "aman", ("audio_beep",), description="Putar suara beep")
+    )
 
-    reg.register(Command("/brightness", _cmd_brightness, "C", "aman", ("brightness",), description="Atur kecerahan"))
-    reg.register(Command("/notify", _cmd_notify, "C", "aman", ("notify",), description="Kirim notifikasi desktop"))
+    reg.register(
+        Command(
+            "/brightness",
+            _cmd_brightness,
+            "C",
+            "aman",
+            ("brightness",),
+            description="Atur kecerahan",
+        )
+    )
+    reg.register(
+        Command(
+            "/notify", _cmd_notify, "C", "aman", ("notify",), description="Kirim notifikasi desktop"
+        )
+    )
 
-    reg.register(Command("/ss", _cmd_ss, "S", "standar", ("screenshot",), aliases=("/screenshot",), description="Ambil screenshot"))
-    reg.register(Command("/cam", _cmd_cam, "S", "standar", ("webcam_photo",), aliases=("/camera",), description="Foto webcam"))
-    reg.register(Command("/vid", _cmd_vid, "S", "standar", ("webcam_video",), aliases=("/video", "/camvideo"), description="Video webcam"))
-    reg.register(Command("/screenrecord", _cmd_screenrecord, "S", "standar", ("screenrecord",), aliases=("/scr",), description="Rekam layar"))
-    reg.register(Command("/record", _cmd_record, "S", "standar", ("mic_record",), description="Rekam mikrofon"))
+    reg.register(
+        Command(
+            "/ss",
+            _cmd_ss,
+            "S",
+            "standar",
+            ("screenshot",),
+            aliases=("/screenshot",),
+            description="Ambil screenshot",
+        )
+    )
+    reg.register(
+        Command(
+            "/cam",
+            _cmd_cam,
+            "S",
+            "standar",
+            ("webcam_photo",),
+            aliases=("/camera",),
+            description="Foto webcam",
+        )
+    )
+    reg.register(
+        Command(
+            "/vid",
+            _cmd_vid,
+            "S",
+            "standar",
+            ("webcam_video",),
+            aliases=("/video", "/camvideo"),
+            description="Video webcam",
+        )
+    )
+    reg.register(
+        Command(
+            "/screenrecord",
+            _cmd_screenrecord,
+            "S",
+            "standar",
+            ("screenrecord",),
+            aliases=("/scr",),
+            description="Rekam layar",
+        )
+    )
+    reg.register(
+        Command(
+            "/record", _cmd_record, "S", "standar", ("mic_record",), description="Rekam mikrofon"
+        )
+    )
 
-    reg.register(Command("/ls", _cmd_ls, "S", "standar", ("files_read",), description="Daftar file folder"))
-    reg.register(Command("/find", _cmd_find, "S", "standar", ("files_read",), description="Cari file"))
-    reg.register(Command("/download", _cmd_download, "S", "standar", ("files_read",), description="Unduh file"))
-    reg.register(Command("/getclip", _cmd_getclip, "S", "standar", ("clipboard_read",), aliases=("/paste",), description="Baca clipboard"))
-    reg.register(Command("/upload", _cmd_upload, "X", "lengkap", ("files_write",), description="Info upload file"))
-    reg.register(Command("/setclip", _cmd_setclip, "X", "lengkap", ("clipboard_write",), aliases=("/copy",), description="Salin ke clipboard"))
+    reg.register(
+        Command("/ls", _cmd_ls, "S", "standar", ("files_read",), description="Daftar file folder")
+    )
+    reg.register(
+        Command("/find", _cmd_find, "S", "standar", ("files_read",), description="Cari file")
+    )
+    reg.register(
+        Command(
+            "/download", _cmd_download, "S", "standar", ("files_read",), description="Unduh file"
+        )
+    )
+    reg.register(
+        Command(
+            "/getclip",
+            _cmd_getclip,
+            "S",
+            "standar",
+            ("clipboard_read",),
+            aliases=("/paste",),
+            description="Baca clipboard",
+        )
+    )
+    reg.register(
+        Command(
+            "/upload", _cmd_upload, "X", "lengkap", ("files_write",), description="Info upload file"
+        )
+    )
+    reg.register(
+        Command(
+            "/setclip",
+            _cmd_setclip,
+            "X",
+            "lengkap",
+            ("clipboard_write",),
+            aliases=("/copy",),
+            description="Salin ke clipboard",
+        )
+    )
 
-    reg.register(Command("/youtube", _cmd_youtube, "C", "standar", ("browser",), description="Cari di YouTube"))
-    reg.register(Command("/wallpaper", _cmd_wallpaper, "C", "standar", ("wallpaper",), description="Ubah wallpaper"))
+    reg.register(
+        Command(
+            "/youtube", _cmd_youtube, "C", "standar", ("browser",), description="Cari di YouTube"
+        )
+    )
+    reg.register(
+        Command(
+            "/wallpaper",
+            _cmd_wallpaper,
+            "C",
+            "standar",
+            ("wallpaper",),
+            description="Ubah wallpaper",
+        )
+    )
 
-    reg.register(Command("/say", _cmd_say, "S", "standar", ("tts",), description="Bacakan teks (TTS)"))
-    reg.register(Command("/loc", _cmd_loc, "S", "standar", ("geoip",), aliases=("/location",), description="Lokasi laptop"))
-    reg.register(Command("/carihp", _cmd_carihp, "S", "standar", ("ntfy",), aliases=("/ringphone", "/bunyikanhp"), description="Cari HP"))
-    reg.register(Command("/openfindmydevice", _cmd_openfindmydevice, "C", "standar", ("browser",), show_in_commands=False))
+    reg.register(
+        Command("/say", _cmd_say, "S", "standar", ("tts",), description="Bacakan teks (TTS)")
+    )
+    reg.register(
+        Command(
+            "/loc",
+            _cmd_loc,
+            "S",
+            "standar",
+            ("geoip",),
+            aliases=("/location",),
+            description="Lokasi laptop",
+        )
+    )
+    reg.register(
+        Command(
+            "/carihp",
+            _cmd_carihp,
+            "S",
+            "standar",
+            ("ntfy",),
+            aliases=("/ringphone", "/bunyikanhp"),
+            description="Cari HP",
+        )
+    )
+    reg.register(
+        Command(
+            "/openfindmydevice",
+            _cmd_openfindmydevice,
+            "C",
+            "standar",
+            ("browser",),
+            show_in_commands=False,
+        )
+    )
 
-    reg.register(Command("/mouse", _cmd_mouse, "X", "lengkap", ("mouse",), description="Kontrol mouse"))
-    reg.register(Command("/keyboard", _cmd_keyboard, "X", "lengkap", ("keyboard",), aliases=("/type",), description="Kontrol keyboard"))
-    reg.register(Command("/cmd", _cmd_cmd, "X", "lengkap", ("shell",), description="Jalankan perintah") )
+    reg.register(
+        Command("/mouse", _cmd_mouse, "X", "lengkap", ("mouse",), description="Kontrol mouse")
+    )
+    reg.register(
+        Command(
+            "/keyboard",
+            _cmd_keyboard,
+            "X",
+            "lengkap",
+            ("keyboard",),
+            aliases=("/type",),
+            description="Kontrol keyboard",
+        )
+    )
+    reg.register(
+        Command("/cmd", _cmd_cmd, "X", "lengkap", ("shell",), description="Jalankan perintah")
+    )
 
     return reg
 
