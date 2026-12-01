@@ -434,6 +434,24 @@ def cmd_config(args: argparse.Namespace) -> int:
         cfg = tomllib.load(f)
 
     changed = False
+    if getattr(args, "change_token", False):
+        try:
+            new_token = getpass.getpass("Masukkan Bot Token baru (input disembunyikan): ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\nDibatalkan.")
+            return 1
+        if not new_token:
+            print("❌ Token tidak boleh kosong.")
+            return 1
+        client = TelegramClient(new_token)
+        info = client.get_me()
+        if not info:
+            print("❌ Token baru tidak valid atau gagal menghubungi api.telegram.org.")
+            return 1
+        client.delete_webhook(drop_pending_updates=False)
+        cfg.setdefault("telegram", {})["bot_token"] = new_token
+        changed = True
+        print(f"✅ Token terhubung ke bot @{info.get('username', 'unknown')}.")
     if args.profile:
         cfg.setdefault("general", {})["profile"] = args.profile
         changed = True
@@ -507,6 +525,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("doctor", help="Cek dependensi dan kemampuan driver")
 
     cfg_p = sub.add_parser("config", help="Lihat atau ubah pengaturan")
+    cfg_p.add_argument("--change-token", action="store_true", help="Ganti Bot Token Telegram")
     cfg_p.add_argument("--profile", choices=["aman", "standar", "lengkap"])
     cfg_p.add_argument("--language", choices=["id", "en"])
     cfg_p.add_argument("--device-name")

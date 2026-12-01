@@ -60,3 +60,31 @@ def test_telegram_client_get_me_and_delete_webhook(fake_telegram) -> None:
     me = client.get_me()
     assert me is not None and me["first_name"] == "FakeBot"
     assert client.delete_webhook() is True
+
+
+def test_cli_config_change_token(tmp_path: Path, monkeypatch, capsys) -> None:
+    cfg_path = tmp_path / "config.toml"
+    write_toml_config(
+        cfg_path,
+        {
+            "telegram": {"bot_token": "OLD_TOKEN", "owner_id": 123456},
+            "general": {"device_name": "ThinkPad", "language": "id", "profile": "standar"},
+            "files": {"allowed_roots": ["~/Downloads"]},
+            "battery": {"notify_low": 20, "notify_full": True},
+            "external": {"tts": False, "geoip": False, "ntfy_topic": ""},
+        },
+    )
+    monkeypatch.setattr("lapctl.cli.default_config_path", lambda: cfg_path)
+    monkeypatch.setattr("lapctl.cli.getpass.getpass", lambda _prompt: "NEW_SECRET_TOKEN")
+    monkeypatch.setattr(
+        "lapctl.cli.TelegramClient.get_me",
+        lambda self: {"username": "new_lapctl_bot"} if self.token == "NEW_SECRET_TOKEN" else None,
+    )
+    monkeypatch.setattr("lapctl.cli.TelegramClient.delete_webhook", lambda self, **kw: True)
+
+    rc = cli.main(["config", "--change-token"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "NEW_SECRET_TOKEN" not in out
+    assert "new_lapctl_bot" in out
+    assert "NEW_SECRET_TOKEN" in cfg_path.read_text(encoding="utf-8")
