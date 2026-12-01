@@ -1,4 +1,6 @@
-![Lapctl](docs/banner.png)
+<p align="center">
+  <img src="docs/banner.png" alt="Lapctl" width="640" />
+</p>
 
 # Lapctl
 
