@@ -2,8 +2,6 @@
   <img src="docs/image.png" alt="Lapctl" width="640" />
 </p>
 
-# Lapctl
-
 Agent open source yang berjalan di laptop untuk mengendalikan laptop dari jarak jauh melalui Telegram (kunci layar, screenshot, kamera, kontrol media, cek status, file, dan kontrol daya) tanpa server tambahan dan tanpa membuka port jaringan masuk.
 
 ## Privasi dan Keamanan
