@@ -38,8 +38,12 @@ BANNER_PARTS: list[tuple[str, str]] = [
 
 
 def print_banner() -> None:
-    """Print the Lapctl terminal banner (with two-tone ANSI colors on TTY)."""
-    use_color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    """Clear terminal on TTY and print the Lapctl banner with top spacing."""
+    is_tty = sys.stdout.isatty()
+    if is_tty:
+        print("\033[2J\033[H", end="")
+    print("\n")
+    use_color = is_tty and not os.environ.get("NO_COLOR")
     gray = "\033[38;2;145;145;152m" if use_color else ""
     white = "\033[38;2;255;255;255m" if use_color else ""
     reset = "\033[0m" if use_color else ""
@@ -202,7 +206,6 @@ def _install_linux_autostart() -> bool:
 def cmd_setup() -> int:
     """Interactive setup wizard for first-time configuration."""
     print_banner()
-    print("=== Lapctl Setup Wizard ===")
     print(f"Python: {sys.version.split()[0]} | Platform: {sys.platform}")
     driver_ok = LinuxHyprlandDriver.detect()
     print(
