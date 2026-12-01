@@ -240,3 +240,13 @@ class TelegramClient:
         if r.status_code == 200:
             return r.json()
         return None
+
+    def set_my_commands(self, commands: list[dict[str, str]]) -> bool:
+        """Register bot command list via Telegram setMyCommands."""
+        url = f"{self.base_url}/setMyCommands"
+        try:
+            r = requests.post(url, json={"commands": commands}, timeout=10)
+            return r.status_code == 200 and bool(r.json().get("ok"))
+        except Exception as e:
+            print(f"Gagal menyetel setMyCommands: {e}")
+            return False

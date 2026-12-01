@@ -1,4 +1,4 @@
-"""Telegram update handlers bridging TelegramPoller and core."""
+"""Telegram update handlers bridging TelegramPoller, Registry, Core, and Render."""
 
 from __future__ import annotations
 
@@ -8,15 +8,41 @@ import time
 from typing import Any
 
 from lapctl.channels.telegram.api import TelegramClient
-from lapctl.core.commands import USER_STATES, handle_command, handle_password_input
+from lapctl.channels.telegram.render import render_output
+from lapctl.core.commands import (
+    USER_STATES,
+    build_default_registry,
+    dispatch_command,
+    handle_password_input,
+)
+from lapctl.registry import CommandRegistry
 
 
 class TelegramHandlers:
     """Handles authorized Telegram text, upload, and callback events."""
 
-    def __init__(self, client: TelegramClient, config: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        client: TelegramClient,
+        config: dict[str, Any],
+        registry: CommandRegistry | None = None,
+    ) -> None:
         self.client = client
         self.config = config
+        self.registry = registry or build_default_registry()
+
+    def _run_and_render(self, chat_id: int | str, text: str) -> None:
+        output = dispatch_command(self.registry, self.config, chat_id, text)
+        resp = render_output(self.client, chat_id, output)
+        state = USER_STATES.get(chat_id)
+        if (
+            state
+            and state.get("state") == "WAITING_PASSWORD"
+            and state.get("prompt_msg_id") is None
+            and resp
+            and resp.get("ok")
+        ):
+            state["prompt_msg_id"] = resp["result"]["message_id"]
 
     def on_text(
         self,
@@ -27,9 +53,10 @@ class TelegramHandlers:
     ) -> None:
         """Dispatch incoming text command or pending password state."""
         if chat_id in USER_STATES and USER_STATES[chat_id].get("state") == "WAITING_PASSWORD":
-            handle_password_input(self.client, chat_id, text, message_id)
+            output = handle_password_input(chat_id, text, message_id)
+            render_output(self.client, chat_id, output)
         else:
-            handle_command(self.client, self.config, chat_id, text)
+            self._run_and_render(chat_id, text)
 
     def on_document(
         self,
@@ -93,4 +120,4 @@ class TelegramHandlers:
         username: str,
     ) -> None:
         """Dispatch inline keyboard callback as a command."""
-        handle_command(self.client, self.config, chat_id, cb_data)
+        self._run_and_render(chat_id, cb_data)

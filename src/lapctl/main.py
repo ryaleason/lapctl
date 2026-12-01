@@ -11,8 +11,10 @@ from typing import Any
 from lapctl.channels.telegram.api import TelegramClient
 from lapctl.channels.telegram.handlers import TelegramHandlers
 from lapctl.channels.telegram.poller import TelegramPoller
+from lapctl.channels.telegram.render import sync_bot_commands
 from lapctl.config import load_config
 from lapctl.core.battery import BatteryEvent, BatteryMonitor
+from lapctl.core.commands import build_default_registry
 from lapctl.drivers.linux_hyprland import auto_detect_gui_env
 
 
@@ -60,7 +62,10 @@ def main(config_path: str | Path | None = None) -> None:
             daemon=True,
         ).start()
 
-    handlers = TelegramHandlers(client=client, config=config)
+    registry = build_default_registry()
+    sync_bot_commands(client, registry)
+
+    handlers = TelegramHandlers(client=client, config=config, registry=registry)
     poller = TelegramPoller(
         client=client,
         allowed_user_id=allowed_user_id,
