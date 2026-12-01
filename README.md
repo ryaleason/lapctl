@@ -13,9 +13,34 @@ Agent open source yang berjalan di laptop untuk mengendalikan laptop dari jarak 
 
 - **Python 3.11** atau lebih baru
 - **OS:** Linux (saat ini mendukung Wayland/Hyprland; driver X11 & Windows direncanakan di rilis berikutnya)
-- **pipx** (untuk instalasi terisolasi secara global):
-  - Arch Linux: `sudo pacman -S python-pipx && pipx ensurepath`
-  - Ubuntu/Debian: `sudo apt install pipx && pipx ensurepath`
+- **pipx** (tool untuk menginstal aplikasi CLI Python secara terisolasi tanpa mengganggu Python sistem)
+
+### Cara Pasang `pipx`
+
+**Linux:**
+- **Arch Linux:**
+  ```bash
+  sudo pacman -S python-pipx
+  pipx ensurepath
+  ```
+- **Ubuntu / Debian:**
+  ```bash
+  sudo apt update && sudo apt install pipx
+  pipx ensurepath
+  ```
+- **Fedora:**
+  ```bash
+  sudo dnf install pipx
+  pipx ensurepath
+  ```
+*(Setelah `pipx ensurepath`, tutup dan buka terminal baru, atau jalankan `source ~/.bashrc` / `source ~/.zshrc`.)*
+
+**Windows (PowerShell):**
+```powershell
+python -m pip install --user pipx
+python -m pipx ensurepath
+```
+*(Alternatif jika memakai Scoop: `scoop install pipx`. Setelah selesai, tutup lalu buka kembali PowerShell agar `PATH` aktif.)*
 
 ## Cara Instalasi
 
