@@ -44,7 +44,20 @@ python -m pipx ensurepath
 
 ## Cara Instalasi
 
-### Opsi 1: Langsung via `pipx` (Direkomendasikan)
+### Opsi 1: Instalasi Otomatis Satu Baris (Memasang `pipx` + `lapctl` Sekaligus)
+
+**Linux (Arch, Ubuntu/Debian, Fedora):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/ryaleason/lapctl/master/install.sh | bash
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/ryaleason/lapctl/master/install.ps1 | iex
+```
+*(Kamu dapat meninjau isi skrip di [install.sh](install.sh) dan [install.ps1](install.ps1) sebelum menjalankannya.)*
+
+### Opsi 2: Manual via `pipx`
 
 ```bash
 pipx install lapctl
@@ -56,7 +69,7 @@ Untuk memperbarui ke versi terbaru nanti:
 pipx upgrade lapctl
 ```
 
-### Opsi 2: Dari Source (`git clone`)
+### Opsi 3: Dari Source (`git clone`)
 
 ```bash
 git clone https://github.com/ryaleason/lapctl.git
