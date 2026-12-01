@@ -47,7 +47,7 @@ python -m pipx ensurepath
 ### Opsi 1: Langsung via `pipx` (Direkomendasikan)
 
 ```bash
-pipx install git+https://github.com/ryaleason/lapctl.git
+pipx install lapctl
 ```
 
 Untuk memperbarui ke versi terbaru nanti:

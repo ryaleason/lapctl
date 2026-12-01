@@ -7,7 +7,7 @@ name = "lapctl"
 version = "0.1.1"
 description = "Open-source laptop remote control agent via Telegram"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
     "requests>=2.31",
