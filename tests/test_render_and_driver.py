@@ -126,3 +126,39 @@ def test_fake_telegram_end_to_end_integration(fake_telegram, fake_driver) -> Non
     payload = json.loads(body.decode("utf-8"))
     assert "85%" in payload["text"]
     assert "inline_keyboard" in payload["reply_markup"]
+
+
+def test_callback_deletes_previous_message_before_reply(fake_telegram, fake_driver) -> None:
+    client = fake_telegram.make_client()
+    config = {"telegram": {"owner_id": 100}, "general": {"profile": "standar"}}
+    handlers = TelegramHandlers(client=client, config=config, driver=fake_driver)
+    poller = TelegramPoller(
+        client=client,
+        allowed_user_id=100,
+        on_text=handlers.on_text,
+        on_document=handlers.on_document,
+        on_photo=handlers.on_photo,
+        on_callback=handlers.on_callback,
+    )
+
+    poller.process_update(
+        {
+            "update_id": 43,
+            "callback_query": {
+                "id": "cb99",
+                "from": {"id": 100, "username": "owner"},
+                "message": {"message_id": 77, "chat": {"id": 100, "type": "private"}},
+                "data": "/menu sistem",
+            },
+        },
+        async_dispatch=False,
+    )
+
+    paths = [req[0] for req in fake_telegram.requests]
+    assert paths == [
+        "/botTEST_TOKEN/answerCallbackQuery",
+        "/botTEST_TOKEN/deleteMessage",
+        "/botTEST_TOKEN/sendMessage",
+    ]
+    del_body = json.loads(fake_telegram.requests[1][1].decode("utf-8"))
+    assert del_body["message_id"] == 77

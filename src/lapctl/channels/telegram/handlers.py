@@ -156,6 +156,9 @@ class TelegramHandlers:
         cb_data: str,
         username: str,
         owner_id: int = 0,
+        message_id: int | None = None,
     ) -> None:
-        """Dispatch inline keyboard callback as a command."""
+        """Delete previous inline message (unless no-op) and dispatch callback."""
+        if message_id is not None and cb_data.strip().lower() != "/none":
+            self.client.delete_message(chat_id, message_id)
         self._run_and_render(chat_id, cb_data, owner_id=owner_id)

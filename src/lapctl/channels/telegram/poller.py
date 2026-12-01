@@ -24,7 +24,7 @@ class TelegramPoller:
         on_text: Callable[[int | str, str, int | None, str, int], None],
         on_document: Callable[[int | str, str, str, str, int], None],
         on_photo: Callable[[int | str, str, str, str, int], None],
-        on_callback: Callable[[int | str, str, str, int], None],
+        on_callback: Callable[[int | str, str, str, int, int | None], None],
         on_before_update: Callable[[], None] | None = None,
         max_workers: int = 4,
     ) -> None:
@@ -108,6 +108,7 @@ class TelegramPoller:
 
             self.client.answer_callback_query(cb["id"])
             username = cb.get("from", {}).get("username", "Unknown")
+            message_id = msg.get("message_id")
             self._dispatch(
                 async_dispatch,
                 self.on_callback,
@@ -115,6 +116,7 @@ class TelegramPoller:
                 cb_data,
                 username,
                 sender_id,
+                message_id,
             )
 
     def _dispatch(self, async_dispatch: bool, fn: Callable[..., None], *args: Any) -> None:
