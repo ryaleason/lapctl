@@ -15,7 +15,7 @@ def test_cli_version(capsys) -> None:
         cli.main(["--version"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "lapctl 0.1.2" in out
+    assert "lapctl 0.1.3" in out
 
 
 def test_cli_doctor_reports_missing_tools(monkeypatch, capsys) -> None:
