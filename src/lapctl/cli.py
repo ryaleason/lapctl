@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -199,6 +200,14 @@ def cmd_setup() -> int:
     print("\nLangkah 1: Buat bot Telegram")
     print("1. Buka https://t.me/BotFather di Telegram")
     print("2. Kirim /newbot dan ikuti petunjuk hingga mendapat Bot Token.\n")
+
+    open_bf = input("Buka https://t.me/BotFather di browser sekarang? [Y/n]: ").strip().lower()
+    if open_bf not in {"n", "no", "tidak"}:
+        try:
+            if not webbrowser.open("https://t.me/BotFather"):
+                print("Silakan buka https://t.me/BotFather secara manual di browser/Telegram.")
+        except Exception:
+            print("Silakan buka https://t.me/BotFather secara manual di browser/Telegram.")
 
     client: TelegramClient | None = None
     bot_info: dict[str, Any] | None = None
