@@ -25,7 +25,9 @@ from lapctl.config import (
     get_owner_id,
     write_toml_config,
 )
+from lapctl.drivers import get_active_driver
 from lapctl.drivers.linux_hyprland import LinuxHyprlandDriver
+from lapctl.drivers.windows import WindowsDriver
 from lapctl.main import main as run_agent
 
 SERVICE_NAME = "lapctl.service"
@@ -168,8 +170,21 @@ def _wait_for_owner_message(
     return None
 
 
-def _install_linux_autostart() -> bool:
-    """Create and enable systemd --user service for lapctl."""
+def _install_autostart() -> bool:
+    """Create and enable OS-appropriate auto-start service."""
+    if WindowsDriver.detect() and shutil.which("schtasks") is not None:
+        exe = shutil.which("lapctl") or f'"{sys.executable}" -m lapctl.cli'
+        tr = f'"{exe}" start' if " " not in exe else f"{exe} start"
+        try:
+            subprocess.run(
+                ["schtasks", "/Create", "/TN", "Lapctl", "/TR", tr, "/SC", "ONLOGON", "/F"],
+                check=True,
+                timeout=10,
+            )
+            return True
+        except Exception:
+            return False
+
     if not sys.platform.startswith("linux") or shutil.which("systemctl") is None:
         return False
 
@@ -207,10 +222,9 @@ def cmd_setup() -> int:
     """Interactive setup wizard for first-time configuration."""
     print_banner()
     print(f"Python: {sys.version.split()[0]} | Platform: {sys.platform}")
-    driver_ok = LinuxHyprlandDriver.detect()
-    print(
-        f"Driver terdeteksi: {'linux_hyprland' if driver_ok else 'belum terdeteksi (mode generik)'}"
-    )
+    driver = get_active_driver()
+    detected = driver.name if driver.detect() else "belum terdeteksi (mode generik)"
+    print(f"Driver terdeteksi: {detected}")
 
     cfg_path = default_config_path()
     if cfg_path.exists():
@@ -300,12 +314,12 @@ def cmd_setup() -> int:
     write_toml_config(cfg_path, data)
     print(f"\n✅ Konfigurasi disimpan ke {cfg_path} (izin owner-only).")
 
-    install_svc = input("Pasang auto-start systemd user service? [Y/n]: ").strip().lower()
+    install_svc = input("Pasang auto-start otomatis saat login? [Y/n]: ").strip().lower()
     if install_svc not in {"n", "no", "tidak"}:
-        if _install_linux_autostart():
-            print(f"✅ Service {SERVICE_NAME} aktif dan berjalan.")
+        if _install_autostart():
+            print("✅ Auto-start berhasil dipasang.")
         else:
-            print("⚠️ Gagal memasang service otomatis. Jalankan manual dengan: lapctl start")
+            print("⚠️ Gagal memasang auto-start otomatis. Jalankan manual dengan: lapctl start")
 
     client.send_message(owner_id, "Terhubung ✅")
     print("\nSetup selesai! Kirim /menu ke bot Anda di Telegram.")
@@ -319,13 +333,23 @@ def cmd_doctor() -> int:
         f"Python: {sys.version.split()[0]} ({'OK' if sys.version_info >= (3, 11) else 'Perlu >= 3.11'})"
     )
     print(f"Platform: {sys.platform}")
-    print(
-        f"Driver linux_hyprland: {'terdeteksi' if LinuxHyprlandDriver.detect() else 'tidak terdeteksi'}"
-    )
+    if WindowsDriver.detect():
+        print("Driver aktif: windows (menggunakan PowerShell/.NET bawaan)")
+    else:
+        print(
+            f"Driver linux_hyprland: {'terdeteksi' if LinuxHyprlandDriver.detect() else 'tidak terdeteksi'}"
+        )
     cfg_path = default_config_path()
     print(
         f"Konfigurasi ({cfg_path}): {'ada' if cfg_path.exists() else 'belum ada (jalankan lapctl setup)'}"
     )
+    if WindowsDriver.detect():
+        has_ffmpeg = shutil.which("ffmpeg") is not None
+        has_mpv = shutil.which("mpv") is not None
+        print("\nPemeriksaan alat opsional Windows:")
+        print(f"  - ffmpeg [{'OK' if has_ffmpeg else 'TIDAK ADA'}] Rekam layar (/screenrecord)")
+        print(f"  - mpv    [{'OK' if has_mpv else 'TIDAK ADA'}] TTS (/say)")
+        return 0
     print("\nPemeriksaan dependensi alat:")
 
     missing = 0

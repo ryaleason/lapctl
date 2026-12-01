@@ -15,7 +15,7 @@ from lapctl.channels.telegram.render import sync_bot_commands
 from lapctl.config import get_bot_token, get_owner_id, load_config
 from lapctl.core.battery import BatteryEvent, BatteryMonitor
 from lapctl.core.commands import build_default_registry
-from lapctl.drivers.linux_hyprland import LinuxHyprlandDriver
+from lapctl.drivers import get_active_driver
 
 
 def _notify_battery_event(
@@ -42,7 +42,7 @@ def main(
     legacy_json_path: str | Path | None = None,
 ) -> None:
     """Initialize driver, config, monitors, signal handlers, and polling."""
-    driver = LinuxHyprlandDriver()
+    driver = get_active_driver()
     driver.prepare_env()
 
     config = load_config(config_path=config_path, legacy_json_path=legacy_json_path)

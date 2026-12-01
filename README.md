@@ -12,7 +12,7 @@ Agent open source yang berjalan di laptop untuk mengendalikan laptop dari jarak 
 ## Prasyarat
 
 - **Python 3.11** atau lebih baru
-- **OS:** Linux (saat ini mendukung Wayland/Hyprland; driver X11 & Windows direncanakan di rilis berikutnya)
+- **OS:** Linux (Wayland/Hyprland) dan **Windows 10/11** (driver X11 & macOS direncanakan berikutnya)
 - **pipx** (tool untuk menginstal aplikasi CLI Python secara terisolasi tanpa mengganggu Python sistem)
 
 ### Cara Pasang `pipx`
