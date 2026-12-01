@@ -99,7 +99,7 @@ pip install .
 | `lapctl stop` / `restart` | Hentikan atau mulai ulang service systemd user |
 | `lapctl status` | Cek status service dan koneksi ke Telegram |
 | `lapctl logs` | Lihat log terbaru dari service |
-| `lapctl config` | Lihat atau ubah pengaturan (`--profile`, `--language`, `--device-name`, `--ntfy-topic`) |
+| `lapctl config` | Lihat atau ubah pengaturan (`--change-token`, `--profile`, `--language`, `--device-name`, `--ntfy-topic`) |
 | `lapctl uninstall` | Hapus service dan file konfigurasi |
 | `lapctl --version` | Tampilkan versi |
 
@@ -112,6 +112,8 @@ pip install .
 | `lengkap` | Profil standar + `/mouse`, `/keyboard`, `/upload`, `/setclip`, `/cmd` |
 
 ## Daftar Perintah Telegram
+
+`/menu` menampilkan menu kategori ringkas dengan nama perangkat (`device_name`) dan otomatis menghapus pesan tombol sebelumnya saat berpindah kategori atau menekan tombol konfirmasi agar riwayat chat tetap bersih.
 
 | Kategori | Perintah | Risiko | Profil minimum |
 |---|---|---|---|
