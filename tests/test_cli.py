@@ -88,3 +88,29 @@ def test_cli_config_change_token(tmp_path: Path, monkeypatch, capsys) -> None:
     assert "NEW_SECRET_TOKEN" not in out
     assert "new_lapctl_bot" in out
     assert "NEW_SECRET_TOKEN" in cfg_path.read_text(encoding="utf-8")
+
+
+def test_cli_doctor_install_runs_pacman(monkeypatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_which(name: str) -> str | None:
+        if name == "pacman":
+            return "/usr/bin/pacman"
+        if name == "grim":
+            return "/usr/bin/grim"
+        return None
+
+    monkeypatch.setattr("lapctl.cli.shutil.which", fake_which)
+    monkeypatch.setattr("lapctl.cli.LinuxHyprlandDriver.detect", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    monkeypatch.setattr(
+        "lapctl.cli.subprocess.run",
+        lambda cmd, **kw: calls.append(cmd) or type("R", (), {"returncode": 0})(),
+    )
+
+    rc = cli.main(["doctor", "--install"])
+    assert rc == 0
+    assert len(calls) == 1
+    assert calls[0][:4] == ["sudo", "pacman", "-S", "--needed"]
+    assert "brightnessctl" in calls[0]
+    assert "grim" not in calls[0]

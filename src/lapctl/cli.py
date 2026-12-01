@@ -56,64 +56,137 @@ def print_banner() -> None:
     print()
 
 
-DOCTOR_TOOLS: list[tuple[str, str, str]] = [
-    ("grim", "Screenshot (/ss)", "sudo pacman -S grim  |  sudo apt install grim"),
+DOCTOR_TOOLS: list[tuple[str, str, str, dict[str, str]]] = [
+    (
+        "grim",
+        "Screenshot (/ss)",
+        "sudo pacman -S grim  |  sudo apt install grim",
+        {"pacman": "grim", "apt": "grim", "dnf": "grim"},
+    ),
     (
         "ffmpeg",
         "Webcam & audio (/cam, /vid, /record)",
         "sudo pacman -S ffmpeg  |  sudo apt install ffmpeg",
+        {"pacman": "ffmpeg", "apt": "ffmpeg", "dnf": "ffmpeg"},
     ),
-    ("wf-recorder", "Rekam layar (/screenrecord)", "sudo pacman -S wf-recorder"),
-    ("hyprlock", "Kunci layar (/lock)", "sudo pacman -S hyprlock"),
-    ("hyprctl", "Kontrol Hyprland & kursor", "Bagian dari paket hyprland"),
+    (
+        "wf-recorder",
+        "Rekam layar (/screenrecord)",
+        "sudo pacman -S wf-recorder",
+        {"pacman": "wf-recorder", "apt": "wf-recorder", "dnf": "wf-recorder"},
+    ),
+    ("hyprlock", "Kunci layar (/lock)", "sudo pacman -S hyprlock", {"pacman": "hyprlock"}),
+    ("hyprctl", "Kontrol Hyprland & kursor", "Bagian dari paket hyprland", {}),
     (
         "wpctl",
         "Kontrol volume & mute",
         "sudo pacman -S wireplumber  |  sudo apt install wireplumber",
+        {"pacman": "wireplumber", "apt": "wireplumber", "dnf": "wireplumber"},
     ),
     (
         "brightnessctl",
         "Kecerahan layar (/brightness)",
         "sudo pacman -S brightnessctl  |  sudo apt install brightnessctl",
+        {"pacman": "brightnessctl", "apt": "brightnessctl", "dnf": "brightnessctl"},
     ),
     (
         "playerctl",
         "Kontrol media (/play, /pause, /next)",
         "sudo pacman -S playerctl  |  sudo apt install playerctl",
+        {"pacman": "playerctl", "apt": "playerctl", "dnf": "playerctl"},
     ),
     (
         "wl-copy",
         "Clipboard tulis (/setclip)",
         "sudo pacman -S wl-clipboard  |  sudo apt install wl-clipboard",
+        {"pacman": "wl-clipboard", "apt": "wl-clipboard", "dnf": "wl-clipboard"},
     ),
     (
         "wl-paste",
         "Clipboard baca (/getclip)",
         "sudo pacman -S wl-clipboard  |  sudo apt install wl-clipboard",
+        {"pacman": "wl-clipboard", "apt": "wl-clipboard", "dnf": "wl-clipboard"},
     ),
-    ("swww", "Wallpaper (/wallpaper)", "sudo pacman -S swww"),
+    ("swww", "Wallpaper (/wallpaper)", "sudo pacman -S swww", {"pacman": "swww"}),
     (
         "notify-send",
         "Notifikasi desktop (/notify)",
         "sudo pacman -S libnotify  |  sudo apt install libnotify-bin",
+        {"pacman": "libnotify", "apt": "libnotify-bin", "dnf": "libnotify"},
     ),
     (
         "xdotool",
         "Input mouse/keyboard (/mouse, /keyboard)",
         "sudo pacman -S xdotool  |  sudo apt install xdotool",
+        {"pacman": "xdotool", "apt": "xdotool", "dnf": "xdotool"},
     ),
-    ("mpv", "Pemutar TTS (/say)", "sudo pacman -S mpv  |  sudo apt install mpv"),
+    (
+        "mpv",
+        "Pemutar TTS (/say)",
+        "sudo pacman -S mpv  |  sudo apt install mpv",
+        {"pacman": "mpv", "apt": "mpv", "dnf": "mpv"},
+    ),
     (
         "paplay",
         "Suara beep (/beep)",
         "sudo pacman -S libpulse  |  sudo apt install pulseaudio-utils",
+        {"pacman": "libpulse", "apt": "pulseaudio-utils", "dnf": "pulseaudio-utils"},
     ),
     (
         "nmcli",
         "Info WiFi (/status)",
         "sudo pacman -S networkmanager  |  sudo apt install network-manager",
+        {"pacman": "networkmanager", "apt": "network-manager", "dnf": "NetworkManager"},
     ),
 ]
+
+
+def _detect_pkg_manager() -> str | None:
+    for mgr, exe in (("pacman", "pacman"), ("apt", "apt-get"), ("dnf", "dnf")):
+        if shutil.which(exe) is not None:
+            return mgr
+    return None
+
+
+def _missing_packages(pkg_mgr: str) -> list[str]:
+    pkgs: list[str] = []
+    seen: set[str] = set()
+    for tool, _, _, pkg_map in DOCTOR_TOOLS:
+        if shutil.which(tool) is None:
+            pkg = pkg_map.get(pkg_mgr)
+            if pkg and pkg not in seen:
+                seen.add(pkg)
+                pkgs.append(pkg)
+    return pkgs
+
+
+def _install_missing_packages(ask_confirm: bool = True) -> bool:
+    pkg_mgr = _detect_pkg_manager()
+    if pkg_mgr is None:
+        return False
+    pkgs = _missing_packages(pkg_mgr)
+    if not pkgs:
+        return True
+
+    if pkg_mgr == "pacman":
+        cmd = ["sudo", "pacman", "-S", "--needed", *pkgs]
+    elif pkg_mgr == "apt":
+        cmd = ["sudo", "apt-get", "install", "-y", *pkgs]
+    else:
+        cmd = ["sudo", "dnf", "install", "-y", *pkgs]
+
+    print(f"\nPerintah instalasi dependensi:\n  {' '.join(cmd)}")
+    if ask_confirm:
+        ans = input("Pasang paket yang kurang sekarang? [y/N]: ").strip().lower()
+        if ans not in {"y", "ya", "yes"}:
+            return False
+
+    try:
+        res = subprocess.run(cmd)
+        return res.returncode == 0
+    except Exception as e:
+        print(f"⚠️ Gagal menjalankan instalasi paket: {e}")
+        return False
 
 
 def _systemd_service_path() -> Path:
@@ -316,6 +389,9 @@ def cmd_setup() -> int:
     write_toml_config(cfg_path, data)
     print(f"\n✅ Konfigurasi disimpan ke {cfg_path} (izin owner-only).")
 
+    if not WindowsDriver.detect():
+        _install_missing_packages(ask_confirm=True)
+
     install_svc = input("Pasang auto-start otomatis saat login? [Y/n]: ").strip().lower()
     if install_svc not in {"n", "no", "tidak"}:
         if _install_autostart():
@@ -328,7 +404,7 @@ def cmd_setup() -> int:
     return 0
 
 
-def cmd_doctor() -> int:
+def cmd_doctor(install: bool = False) -> int:
     """Check Python, active driver, and system tool dependencies."""
     print(f"Lapctl v{__version__}")
     print(
@@ -355,7 +431,7 @@ def cmd_doctor() -> int:
     print("\nPemeriksaan dependensi alat:")
 
     missing = 0
-    for tool, desc, hint in DOCTOR_TOOLS:
+    for tool, desc, hint, _ in DOCTOR_TOOLS:
         found = shutil.which(tool) is not None
         status = "OK" if found else "TIDAK ADA"
         print(f"  - {tool:<14} [{status:<9}] {desc}")
@@ -367,6 +443,10 @@ def cmd_doctor() -> int:
         print("\nSemua alat tersedia.")
     else:
         print(f"\n{missing} alat opsional/fitur tidak ditemukan.")
+        if install:
+            _install_missing_packages(ask_confirm=True)
+        else:
+            print("Jalankan 'lapctl doctor --install' untuk memasang dependensi yang kurang.")
     return 0
 
 
@@ -522,7 +602,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("status", help="Status service dan koneksi Telegram")
     logs_p = sub.add_parser("logs", help="Lihat log terbaru")
     logs_p.add_argument("-n", "--lines", type=int, default=30, help="Jumlah baris log")
-    sub.add_parser("doctor", help="Cek dependensi dan kemampuan driver")
+    doc_p = sub.add_parser("doctor", help="Cek dependensi dan kemampuan driver")
+    doc_p.add_argument(
+        "--install",
+        action="store_true",
+        help="Tawarkan instalasi otomatis dependensi yang kurang (Linux)",
+    )
 
     cfg_p = sub.add_parser("config", help="Lihat atau ubah pengaturan")
     cfg_p.add_argument("--change-token", action="store_true", help="Ganti Bot Token Telegram")
@@ -558,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "logs":
         return cmd_logs(lines=args.lines)
     if args.command == "doctor":
-        return cmd_doctor()
+        return cmd_doctor(install=args.install)
     if args.command == "config":
         return cmd_config(args)
     if args.command == "uninstall":
