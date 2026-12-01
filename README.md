@@ -9,14 +9,70 @@ Agent open source yang berjalan di laptop untuk mengendalikan laptop dari jarak 
 - Panggilan jaringan selain ke `api.telegram.org` hanya terjadi pada fitur eksternal yang diaktifkan sendiri oleh pengguna (TTS via Google Translate, geolokasi IP via `ip-api.com`, atau notifikasi `ntfy`).
 - Lapctl bukan produk resmi Telegram dan nama "Telegram" tidak dipakai dalam nama proyek.
 
-## Pemasangan Cepat
+## Prasyarat
+
+- **Python 3.11** atau lebih baru
+- **OS:** Linux (saat ini mendukung Wayland/Hyprland; driver X11 & Windows direncanakan di rilis berikutnya)
+- **pipx** (untuk instalasi terisolasi secara global):
+  - Arch Linux: `sudo pacman -S python-pipx && pipx ensurepath`
+  - Ubuntu/Debian: `sudo apt install pipx && pipx ensurepath`
+
+## Cara Instalasi
+
+### Opsi 1: Langsung via `pipx` (Direkomendasikan)
 
 ```bash
-pipx install lapctl
-lapctl setup
+pipx install git+https://github.com/ryaleason/lapctl.git
 ```
 
-*(Catatan: untuk pengembangan saat ini, `lapctl` menjalankan agent menggunakan konfigurasi TOML di `~/.config/lapctl/config.toml` atau memigrasi `config.json` lama secara otomatis. Contoh konfigurasi tersedia di `config.example.toml`.)*
+Untuk memperbarui ke versi terbaru nanti:
+
+```bash
+pipx upgrade lapctl
+```
+
+### Opsi 2: Dari Source (`git clone`)
+
+```bash
+git clone https://github.com/ryaleason/lapctl.git
+cd lapctl
+python3 -m venv .venv
+source .venv/bin/activate
+pip install .
+```
+
+## Setup Awal (Kurang dari 3 Menit)
+
+1. **Buat bot Telegram:** buka [@BotFather](https://t.me/BotFather) di Telegram, kirim `/newbot`, lalu salin **Bot Token** yang diberikan.
+2. **Jalankan wizard setup:**
+   ```bash
+   lapctl setup
+   ```
+   Wizard akan memandu kamu:
+   - Memasukkan **Bot Token** (input disembunyikan) dan memvalidasinya otomatis.
+   - Mendeteksi **Owner ID** secara otomatis: kamu cukup mengirim pesan apa saja ke bot barumu dari chat privat Telegram.
+   - Memilih profil izin (`aman`, `standar`, atau `lengkap`), bahasa, dan nama perangkat.
+   - Menyimpan konfigurasi ke `~/.config/lapctl/config.toml` dengan izin terbatas (`0600`).
+   - Memasang auto-start `systemd --user` (`lapctl.service`) agar bot berjalan otomatis saat login.
+3. **Cek dependensi alat OS:**
+   ```bash
+   lapctl doctor
+   ```
+   Perintah ini memeriksa alat seperti `grim`, `ffmpeg`, `wf-recorder`, `hyprlock`, `wpctl`, `brightnessctl`, `playerctl`, `wl-clipboard`, `swww`, `notify-send`, `xdotool`, dan `mpv`, beserta saran instalasinya jika ada yang kurang.
+
+## Perintah CLI
+
+| Perintah | Fungsi |
+|---|---|
+| `lapctl setup` | Wizard pemasangan & konfigurasi awal |
+| `lapctl doctor` | Cek Python, driver aktif, dan dependensi alat OS |
+| `lapctl start` | Jalankan agent di foreground |
+| `lapctl stop` / `restart` | Hentikan atau mulai ulang service systemd user |
+| `lapctl status` | Cek status service dan koneksi ke Telegram |
+| `lapctl logs` | Lihat log terbaru dari service |
+| `lapctl config` | Lihat atau ubah pengaturan (`--profile`, `--language`, `--device-name`, `--ntfy-topic`) |
+| `lapctl uninstall` | Hapus service dan file konfigurasi |
+| `lapctl --version` | Tampilkan versi |
 
 ## Profil Izin
 
@@ -26,7 +82,7 @@ lapctl setup
 | `standar` (default) | Profil aman + screenshot, webcam, rekam layar/mic, baca clipboard, `/ls`, `/find`, `/download` dalam `allowed_roots` |
 | `lengkap` | Profil standar + `/mouse`, `/keyboard`, `/upload`, `/setclip`, `/cmd` |
 
-## Daftar Perintah
+## Daftar Perintah Telegram
 
 | Kategori | Perintah | Risiko | Profil minimum |
 |---|---|---|---|
