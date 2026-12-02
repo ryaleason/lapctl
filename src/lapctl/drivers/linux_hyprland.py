@@ -274,21 +274,27 @@ class LinuxHyprlandDriver(BaseDriver):
 
         return "\n".join(status)
 
-    def get_system_health(self) -> tuple[str, str, float, float, float]:
-        with open("/proc/uptime", "r") as f:
-            uptime_seconds = float(f.readline().split()[0])
-        uptime_str = f"{int(uptime_seconds // 3600)}j {int((uptime_seconds % 3600) // 60)}m"
-
-        temp = "N/A"
+    def get_cpu_temperature(self) -> float | None:
         for path in [
             "/sys/class/thermal/thermal_zone0/temp",
             "/sys/class/hwmon/hwmon0/temp1_input",
             "/sys/class/hwmon/hwmon1/temp1_input",
         ]:
             if os.path.exists(path):
-                with open(path, "r") as f:
-                    temp = f"{round(int(f.read().strip()) / 1000.0, 1)}°C"
-                    break
+                try:
+                    with open(path, "r") as f:
+                        return round(int(f.read().strip()) / 1000.0, 1)
+                except Exception:
+                    pass
+        return None
+
+    def get_system_health(self) -> tuple[str, str, float, float, float]:
+        with open("/proc/uptime", "r") as f:
+            uptime_seconds = float(f.readline().split()[0])
+        uptime_str = f"{int(uptime_seconds // 3600)}j {int((uptime_seconds % 3600) // 60)}m"
+
+        cpu_temp = self.get_cpu_temperature()
+        temp = f"{cpu_temp}°C" if cpu_temp is not None else "N/A"
 
         total, used, free = shutil.disk_usage("/")
         disk_used_pct = round((used / total) * 100, 1)

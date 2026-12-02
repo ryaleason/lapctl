@@ -15,6 +15,7 @@ from lapctl.channels.telegram.render import sync_bot_commands
 from lapctl.config import get_bot_token, get_owner_id, load_config
 from lapctl.core.battery import BatteryEvent, BatteryMonitor
 from lapctl.core.commands import build_default_registry
+from lapctl.core.temperature import TemperatureEvent, TemperatureMonitor
 from lapctl.drivers import get_active_driver
 
 
@@ -34,6 +35,20 @@ def _notify_battery_event(
         client.send_message(
             allowed_user_id,
             f"✅ *Baterai penuh ({event.capacity}%)!* Silakan cabut charger untuk menjaga kesehatan baterai.",
+        )
+
+
+def _notify_temperature_event(
+    client: TelegramClient,
+    allowed_user_id: int,
+    event: TemperatureEvent,
+) -> None:
+    if not allowed_user_id or allowed_user_id == 0:
+        return
+    if event.kind == "high":
+        client.send_message(
+            allowed_user_id,
+            f"🔥 *Suhu CPU tinggi ({event.temperature:.1f}°C)!* Melebihi batas {event.threshold:.0f}°C.",
         )
 
 
@@ -65,6 +80,16 @@ def main(
             args=(lambda ev: _notify_battery_event(client, allowed_user_id, ev),),
             daemon=True,
         ).start()
+
+        temp_cfg = config.get("temperature", {})
+        high_temp = float(temp_cfg.get("notify_high", 85)) if isinstance(temp_cfg, dict) else 85.0
+        if high_temp > 0:
+            temp_monitor = TemperatureMonitor(driver=driver, high_threshold=high_temp)
+            threading.Thread(
+                target=temp_monitor.run,
+                args=(lambda ev: _notify_temperature_event(client, allowed_user_id, ev),),
+                daemon=True,
+            ).start()
 
     registry = build_default_registry()
     sync_bot_commands(client, registry, config=config)

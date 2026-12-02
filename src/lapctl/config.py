@@ -40,6 +40,7 @@ def write_toml_config(toml_path: Path, data: dict[str, Any]) -> None:
     gen = data.get("general", {})
     files = data.get("files", {})
     bat = data.get("battery", {})
+    temp = data.get("temperature", {})
     ext = data.get("external", {})
 
     roots = files.get(
@@ -64,6 +65,9 @@ def write_toml_config(toml_path: Path, data: dict[str, Any]) -> None:
         "[battery]",
         f"notify_low = {int(bat.get('notify_low', 20))}",
         f"notify_full = {'true' if bat.get('notify_full', True) else 'false'}",
+        "",
+        "[temperature]",
+        f"notify_high = {int(temp.get('notify_high', 85))}",
         "",
         "[external]",
         f"tts = {'true' if ext.get('tts', False) else 'false'}",

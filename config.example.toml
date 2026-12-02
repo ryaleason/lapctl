@@ -14,6 +14,9 @@ allowed_roots = ['~/Downloads', '~/Documents', '~/Desktop', '~/Pictures']
 notify_low = 20
 notify_full = true
 
+[temperature]
+notify_high = 85
+
 [external]
 tts = false
 geoip = false

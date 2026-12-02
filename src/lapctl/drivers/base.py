@@ -34,6 +34,10 @@ class BaseDriver(ABC):
     def get_battery_state(self) -> tuple[int, bool, bool] | None:
         """Return (capacity_pct, is_discharging, is_charging_or_full) or None."""
 
+    def get_cpu_temperature(self) -> float | None:
+        """Return current CPU temperature in Celsius, or None if unavailable."""
+        return None
+
     @abstractmethod
     def get_system_status(self) -> str:
         """Return formatted system status summary."""
